@@ -64,6 +64,15 @@ public API changes, since a verifier's verdicts are part of its contract.
   grants nothing, such as a revoked one or one whose primary key the policy
   refuses. Earlier releases returned a user ID for such a certificate unless
   its primary key was one irongall does not verify with.
+- A certification revocation withdraws a self-signature only from the time
+  it was made: one dated after the time judged at, and the policy's clock
+  skew, withdraws nothing yet, as a self-signature so dated does not govern.
+  Earlier releases applied it to any time, so a document judged as of the
+  past could be accepted from a key that a user ID in force then kept from
+  signing. A certification revocation that has expired refuses its
+  certificate, as `Reason::UnhonoredSelfSignature`; earlier releases let it
+  withdraw what it did while it lasted. Key and subkey revocations still
+  count whenever they were made.
 
 ## [0.2.0] - 2026-11-13
 

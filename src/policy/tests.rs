@@ -2079,6 +2079,136 @@ fn a_withdrawn_self_signature_neither_grants_nor_restricts() {
     }
 }
 
+/// A withdrawal counts from the time it is made, as a self-signature does:
+/// judged as of any time before, what it withdraws is in force, and
+/// restricts or grants as it did. A withdrawal that has expired refuses.
+#[test]
+fn a_withdrawal_counts_from_when_it_is_made() {
+    let primary = ed25519(1);
+    let second = "archive <second@example.invalid>";
+    let withdrawn = CREATED + TWO_YEARS;
+    let revocation = |expires: Option<u32>, hash: HashAlgorithm, critical: bool| {
+        let mut signing = primary
+            .sign(SignatureType::CERTIFICATION_REVOCATION, withdrawn)
+            .hash(hash);
+        if let Some(expires) = expires {
+            signing = signing.expiration(expires);
+        }
+        if critical {
+            signing = signing.critical_notation();
+        }
+        signing
+    };
+    let plain = revocation(None, HashAlgorithm::SHA256, false);
+    // Two user IDs, the first withdrawn, the second granting signing.
+    let two = |flags: u8, expires: Option<u32>, revocation: &forge::Signing<'_>| {
+        forge::certificate(&[
+            &primary.primary(),
+            &forge::user_id(USER_ID),
+            &certification(&primary, CREATED, Some(flags), expires),
+            &revocation.clone().over_user_id(&primary, USER_ID),
+            &forge::user_id(second),
+            &certification_of(&primary, second, CREATED, Some(CERTIFY | SIGN), None),
+        ])
+    };
+    let judged = |certificate: &Certificate, now: u64, policy: &Policy| {
+        let authority = Authority::new(certificate, policy, now);
+        authority.signers().next().unwrap().1
+    };
+    let at = u64::from(withdrawn);
+    let skew = Policy::new().clock_skew();
+    let exact = Policy::new().with_clock_skew(0);
+    let four_years = u64::from(CREATED) + 2 * u64::from(TWO_YEARS);
+    let lasting = Ok(window(CREATED, None));
+    for (policy, at) in [(&exact, at), (&Policy::new(), at - skew)] {
+        for (now, in_effect) in [(u64::from(CREATED), false), (at - 1, false), (at, true)] {
+            let restricted = |before: Result<Window, Reason>| match in_effect {
+                true => lasting,
+                false => before,
+            };
+            assert_eq!(
+                judged(&two(CERTIFY, None, &plain), now, policy),
+                restricted(Err(Reason::PrimaryMayNotSign)),
+                "{now}"
+            );
+            assert_eq!(
+                judged(
+                    &two(CERTIFY | SIGN, Some(2 * TWO_YEARS), &plain),
+                    now,
+                    policy
+                ),
+                restricted(Ok(window(CREATED, Some(four_years)))),
+                "{now}"
+            );
+            // What grants is in force until then too, and one that irongall
+            // does not honor, or over a hash it refuses, refuses from then.
+            let one = |revocation: &forge::Signing<'_>| {
+                let certificate = forge::certificate(&[
+                    &primary.primary(),
+                    &forge::user_id(USER_ID),
+                    &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
+                    &revocation.clone().over_user_id(&primary, USER_ID),
+                ]);
+                judged(&certificate, now, policy)
+            };
+            let refused = |reason: Reason| match in_effect {
+                true => Err(reason),
+                false => lasting,
+            };
+            assert_eq!(one(&plain), refused(Reason::MissingSelfSignature));
+            assert_eq!(
+                one(&revocation(None, HashAlgorithm::SHA256, true)),
+                refused(Reason::UnhonoredSelfSignature)
+            );
+            assert_eq!(
+                one(&revocation(None, HashAlgorithm::SHA224, false)),
+                refused(Reason::WeakSelfSignature)
+            );
+        }
+    }
+    // Expired, it refuses, whether what it withdrew would grant or restrict.
+    let expiring = revocation(Some(DAY), HashAlgorithm::SHA256, false);
+    let end = at + u64::from(DAY);
+    let refused = Err(Reason::UnhonoredSelfSignature);
+    for flags in [CERTIFY, CERTIFY | SIGN] {
+        let certificate = two(flags, None, &expiring);
+        assert_eq!(judged(&certificate, end - 1, &exact), lasting);
+        assert_eq!(judged(&certificate, end, &exact), refused);
+        assert_eq!(judged(&certificate, NOW, &exact), refused);
+    }
+
+    // A key or subkey revocation counts whenever it is made.
+    let subkey = ed25519(2);
+    let later = u32::try_from(NOW).unwrap() + TWO_YEARS;
+    let key_revoked = primary
+        .sign(SignatureType::KEY_REVOCATION, later)
+        .over_key(&primary);
+    let subkey_revoked = primary
+        .sign(SignatureType::SUBKEY_REVOCATION, later)
+        .over_subkey(&primary, &subkey);
+    let with = |over_key: &[u8], over_subkey: &[u8]| {
+        let certificate = forge::certificate(&[
+            &primary.primary(),
+            over_key,
+            &forge::user_id(USER_ID),
+            &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
+            &subkey.subkey(),
+            &binding(&primary, &subkey, CREATED, SIGN),
+            over_subkey,
+        ]);
+        standings(&certificate, NOW)
+    };
+    assert_eq!(with(&[], &[]), [lasting; 2]);
+    assert_eq!(
+        with(&key_revoked, &[]),
+        [Err(Reason::CertificateRevoked); 2]
+    );
+    assert_eq!(
+        with(&[], &subkey_revoked),
+        [lasting, Err(Reason::SubkeyRevoked)]
+    );
+}
+
 /// A certification revocation of a direct-key signature withdraws it
 /// wherever it is placed. A User ID, User Attribute, or subkey packet put
 /// before it, which no signature covers, does not move it onto another

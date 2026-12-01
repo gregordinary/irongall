@@ -66,10 +66,14 @@
 //!   nothing, and what they state is combined as below.
 //! - A governing self-signature is in force until it expires (§5.2.3.18), or
 //!   until the primary key withdraws it with a certification revocation over
-//!   the same object, made no earlier (§5.2.1.13). One that is not in force
-//!   neither grants nor restricts: a user ID whose self-signature has expired
-//!   or been withdrawn is no longer bound to the key, and says nothing about
-//!   it.
+//!   the same object, made no earlier than it (§5.2.1.13) and no later than
+//!   the given time: one dated later describes a state not yet in effect, as
+//!   such a self-signature does. One that is not in force neither grants nor
+//!   restricts: a user ID whose self-signature has expired or been withdrawn
+//!   is no longer bound to the key, and says nothing about it. A
+//!   certification revocation that has itself expired may have ceased to
+//!   withdraw what it did, so it refuses the certificate rather than
+//!   withdraw it or not.
 //! - A certificate grants nothing unless a self-signature in force binds its
 //!   primary key: a direct-key signature, or, in a version 4 certificate, a
 //!   certification of a user ID. A version 6 certificate needs a direct-key
@@ -104,7 +108,10 @@
 //!   back-signature's expiration](#a-back-signatures-expiration).
 //!
 //! A signature counts as made by the given time if it is dated no later
-//! than the policy's [clock skew](Policy::clock_skew) after it.
+//! than the policy's [clock skew](Policy::clock_skew) after it. A key or
+//! subkey revocation counts whenever it was made, since it only restricts.
+//! A certification revocation may lift a restriction, so it counts as any
+//! other statement does.
 //!
 //! Every rule above fails closed: a statement found as above that restricts
 //! what a certificate grants is never passed over for a reason of irongall's
@@ -368,8 +375,9 @@ impl Policy {
     ///
     /// It applies wherever a signature's date is held to the time judged at:
     /// a document's signature dated later is refused, a self-signature or
-    /// binding dated later does not govern, and a back-signature dated later
-    /// gives no consent.
+    /// binding dated later does not govern, a certification revocation dated
+    /// later withdraws nothing, and a back-signature dated later gives no
+    /// consent.
     pub fn clock_skew(&self) -> u64 {
         self.clock_skew
     }
@@ -615,10 +623,11 @@ pub enum Reason {
     WeakPrimaryKey,
     /// A self-signature that governs the certificate's primary key is one
     /// irongall does not honor, or a certification revocation that withdraws
-    /// one is: it carries a critical subpacket whose meaning irongall does not
-    /// implement, is malformed where verifying it does not look, carries a
-    /// hash prefix that is not its hash's, or says it is not exportable (see
-    /// the [module documentation](self)).
+    /// one is, or has expired. One irongall does not honor carries a critical
+    /// subpacket whose meaning irongall does not implement, is malformed
+    /// where verifying it does not look, carries a hash prefix that is not
+    /// its hash's, or says it is not exportable (see the [module
+    /// documentation](self)).
     UnhonoredSelfSignature,
     /// A self-signature that governs the certificate's primary key, or a
     /// certification revocation that withdraws one, rests on a hash on which
@@ -1032,7 +1041,8 @@ fn certification_revocations<'s>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Withdrawal {
     /// It is one irongall does not honor, so what it withdraws, irongall
-    /// cannot tell.
+    /// cannot tell, or it has expired, so whether it still withdraws what it
+    /// did, irongall does not decide.
     Unhonored,
     /// It rests on a hash on which a self-signature made when it was may not
     /// grant ([`Policy::accepts_self_signature_hash`]), so it may not
@@ -1042,23 +1052,26 @@ enum Withdrawal {
     Sound,
 }
 
-/// How the primary key has withdrawn what it stated over an object at
-/// `created`, with one of `revocations`, its certification revocations over
-/// the object, no older: the soundest such withdrawal, or `None` if none
-/// withdraws it.
+/// How the primary key has, as of `now`, withdrawn what it stated over an
+/// object at `created`, with one of `revocations`, its certification
+/// revocations over the object: the soundest such withdrawal, or `None` if
+/// none withdraws it.
 ///
-/// Any certification revocation counts, whenever it was made, provided it
-/// is no older than what it revokes: one made earlier cannot withdraw it,
-/// since the self-signature re-certifies what it revoked.
+/// A certification revocation counts if it is no older than what it
+/// revokes, since a later self-signature re-certifies what it revoked, and
+/// made by `now` and the clock skew: what one dated later withdraws is still
+/// in force, and may be a restriction.
 fn withdrawal<'s>(
     created: u32,
     revocations: impl Iterator<Item = Statement<'s>>,
     policy: &Policy,
+    now: u64,
 ) -> Option<Withdrawal> {
+    let counts = u64::from(created)..=policy.horizon(now);
     revocations
-        .filter(|(revocation, _)| revocation.creation_time() >= created)
+        .filter(|(revocation, _)| counts.contains(&u64::from(revocation.creation_time())))
         .map(|(revocation, honored)| {
-            if !honored {
+            if !honored || signature_expires(revocation).is_some_and(|expires| now >= expires) {
                 Withdrawal::Unhonored
             } else if !policy.accepts_self_signature_hash(revocation) {
                 Withdrawal::Weak
@@ -1105,9 +1118,9 @@ impl<'a> SelfSignature<'a> {
         policy: &Policy,
         now: u64,
     ) -> impl Iterator<Item = SelfSignature<'a>> {
-        let withdrawn = governing
-            .first()
-            .and_then(|(signature, _)| withdrawal(signature.creation_time(), revocations, policy));
+        let withdrawn = governing.first().and_then(|(signature, _)| {
+            withdrawal(signature.creation_time(), revocations, policy, now)
+        });
         governing
             .into_iter()
             .filter(move |_| withdrawn != Some(Withdrawal::Sound))

@@ -17,8 +17,10 @@ all, two certificates whose Ed25519 keys made revocations over hashes shorter
 than RFC 9580 lets an Ed25519 signature rest on: one its key revoked over
 SHA-1, and one whose signing subkey its primary key revoked over SHA2-224,
 with a signature each of its keys made before then, the primary key's over
-SHA2-224; and a certificate made to expire a day after it was made, with a
-signature its key made within that day.
+SHA2-224; a certificate made to expire a day after it was made, with a
+signature its key made within that day; and a certificate whose statements
+name the policy they were made under, marked critical, with a signature its
+subkey made that does too.
 
 The `.pgp` files are `gpg --export` output, the `.sig` files
 `gpg --detach-sign` output, and the `.asc` files GnuPG's armored signed
@@ -52,12 +54,14 @@ irongall's reading to:
 | `revoked-sha1` | EdDSALegacy, Ed25519Legacy, signing and certifying | None | 4 |
 | `short-hash` | EdDSALegacy, Ed25519Legacy, signing and certifying | EdDSALegacy, Ed25519Legacy, signing | 4 |
 | `expired` | EdDSALegacy, Ed25519Legacy, signing and certifying, for one day | None | 4 |
+| `policy-uri` | EdDSALegacy, Ed25519Legacy, signing and certifying | EdDSALegacy, Ed25519Legacy, signing | 4 |
 
 | File | Signature |
 | --- | --- |
 | `binary.sig` | Binary, with a notation, a policy URI, and an expiration two years on |
 | `text.sig` | Text |
 | `critical-notation.sig` | Binary, with a notation marked critical |
+| `critical-policy.sig` | Binary, over `document.txt`, by `policy-uri`'s subkey, with a policy URI marked critical |
 | `cleartext.asc` | Cleartext signed message over `cleartext.txt`: a text signature by each key of `documents` |
 | `cleartext-crlf.asc` | `cleartext.asc` with every line ending made CR LF |
 | `detached.asc` | Armored, over `document.txt`: a binary signature by each key of `documents` |
@@ -74,8 +78,9 @@ Each certificate was generated in an empty home directory that was then
 discarded with the secret keys, with GnuPG 2.4.4 and libgcrypt 1.10.3: the
 first six rows on 2026-10-27, `ed25519-signing`, its signatures, and
 `lifecycle` on 2026-10-29, `extended`, `late.sig`, `textmode`, and its
-signature on 2026-10-30, and `revoked-sha1`, `short-hash`, `expired`, and
-their signatures on 2026-10-31. For each of the first six rows (here, `rsa`):
+signature on 2026-10-30, `revoked-sha1`, `short-hash`, `expired`, and their
+signatures on 2026-10-31, and `policy-uri` and its signature on 2026-12-01. For
+each of the first six rows (here, `rsa`):
 
 ```sh
 opts='--batch --pinentry-mode loopback --passphrase= --faked-system-time 20260101T000000!'
@@ -198,8 +203,22 @@ gpg --export "$fingerprint" > expired.pgp
 gpg --with-colons --fixed-list-mode --show-keys expired.pgp > expired.colons
 ```
 
+For `policy-uri` and its signature, in a home of their own, with `opts DAY` as
+for `expired`. The `!` that begins the policy marks it critical:
+
+```sh
+policy='!https://example.invalid/policy'
+gpg $(opts 13) --cert-policy-url "$policy" \
+    --quick-gen-key 'irongall test, policy-uri <policy-uri@example.invalid>' ed25519 sign,cert never
+gpg $(opts 13) --cert-policy-url "$policy" --quick-add-key "$fingerprint" ed25519 sign never
+gpg $(opts 13) --sig-policy-url "$policy" --detach-sign -u "$subkey!" -o critical-policy.sig document.txt
+gpg --export "$fingerprint" > policy-uri.pgp
+gpg --with-colons --fixed-list-mode --show-keys policy-uri.pgp > policy-uri.colons
+```
+
 The `.packets` listings were made with `gpg --list-packets FILE > NAME.packets`
-for every `.pgp` and `.sig` file, and for `detached.asc`: on 2026-10-31 for
+for every `.pgp` and `.sig` file, and for `detached.asc`: on 2026-12-01 for
+`policy-uri.pgp` and `critical-policy.sig`, on 2026-10-31 for
 `revoked-sha1.pgp`, `short-hash.pgp`, `expired.pgp`, `sha224.sig`,
 `revoked-subkey.sig`, and `before-expiry.sig`, on 2026-10-30 for `extended.pgp`,
 `late.sig`, `textmode.pgp`, and `text-crs.sig`, and on 2026-10-29 for the rest.
@@ -221,6 +240,8 @@ gpg --batch --status-fd 1 --verify revoked-subkey.sig document.txt \
     | grep -E "$verdicts|REVKEYSIG|KEYREVOKED" > revoked-subkey.verify
 gpg --batch --status-fd 1 --verify before-expiry.sig document.txt \
     | grep -E "$verdicts|EXPKEYSIG|KEYEXPIRED" > before-expiry.verify
+gpg --batch --status-fd 1 --verify critical-policy.sig document.txt \
+    | grep -E "$verdicts" > critical-policy.verify
 gpg --batch --with-colons --fixed-list-mode --show-keys textmode.pgp > textmode.colons
 ```
 
@@ -231,5 +252,6 @@ The frozen clock makes every creation time in the first seven rows 2026-01-01
 00:00:00 UTC, in `documents` and its documents 2026-02-01 00:00:00 UTC, in
 `textmode` and its signature 2026-03-01 00:00:00 UTC, in `revoked-sha1`,
 `short-hash`, `expired`, and their signatures midnight UTC on 10, 11, or 12
-February 2026, and in `late.sig` 2028-01-01 00:00:00 UTC. The keys are fresh and
-random, so a regeneration produces different files.
+February 2026, in `policy-uri` and its signature midnight UTC on 13 February
+2026, and in `late.sig` 2028-01-01 00:00:00 UTC. The keys are fresh and random,
+so a regeneration produces different files.

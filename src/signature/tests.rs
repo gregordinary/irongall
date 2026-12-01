@@ -454,7 +454,9 @@ fn subpackets_are_held_to_their_form() {
 fn critical_subpackets_must_be_honored() {
     // The types implemented, and those whose meaning cannot change what a
     // signature is worth.
-    let honored = [2, 3, 9, 16, 25, 27, 29, 32, 33, 11, 21, 22, 23, 24, 30, 39];
+    let honored = [
+        2, 3, 9, 16, 25, 27, 29, 32, 33, 11, 21, 22, 23, 24, 26, 30, 39,
+    ];
     let mut checked = 0;
     for number in 0..=0x7F {
         let critical = subpacket(0x80 | number, &well_formed(number));

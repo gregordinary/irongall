@@ -127,8 +127,8 @@ fn bits(value: &[u8]) -> usize {
 }
 
 /// The subpacket types irongall honors when they are marked critical.
-const HONORED: [u8; 18] = [
-    2, 3, 9, 16, 25, 27, 29, 32, 33, 11, 21, 22, 23, 24, 26, 28, 30, 39,
+const HONORED: [u8; 17] = [
+    2, 3, 9, 16, 25, 27, 29, 32, 33, 11, 21, 22, 23, 24, 26, 30, 39,
 ];
 
 #[test]
@@ -150,9 +150,11 @@ fn signatures_read_as_gnupg_reads_them() {
         "revoked-sha1.pgp",
         "short-hash.pgp",
         "expired.pgp",
+        "policy-uri.pgp",
         "binary.sig",
         "text.sig",
         "critical-notation.sig",
+        "critical-policy.sig",
         "late.sig",
         "text-crs.sig",
         "sha224.sig",
@@ -260,7 +262,7 @@ fn signatures_read_as_gnupg_reads_them() {
     }
     assert_eq!(
         (read, refused, unsupported),
-        (41, 1, 2),
+        (44, 1, 2),
         "signatures read, refused, and unsupported"
     );
 }

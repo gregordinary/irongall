@@ -1,0 +1,10 @@
+# off=0 ctb=88 tag=2 hlen=2 plen=149
+:signature packet: algo 22, keyid 36B25FF30380BC71
+	version 4, created 1770940800, md5len 0, sigclass 0x00
+	digest algo 10, begin of digest 5e 0e
+	hashed subpkt 33 len 21 (issuer fpr v4 B89D7DE608EB8D94FFDC007E36B25FF30380BC71)
+	hashed subpkt 2 len 4 (sig created 2026-02-13)
+	critical hashed subpkt 26 len 30 (policy: https://example.invalid/policy)
+	subpkt 16 len 8 (issuer key ID 36B25FF30380BC71)
+	data: [255 bits]
+	data: [256 bits]

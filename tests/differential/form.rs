@@ -433,7 +433,7 @@ fn honored(kind: u8, embedded: bool) -> bool {
     match kind {
         2 | 3 | 9 | 16 | 25 | 27 | 29 | 33 => true,
         32 => !embedded,
-        11 | 21 | 22 | 23 | 24 | 30 | 39 => true,
+        11 | 21 | 22 | 23 | 24 | 26 | 30 | 39 => true,
         _ => false,
     }
 }

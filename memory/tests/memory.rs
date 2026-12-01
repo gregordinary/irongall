@@ -320,6 +320,7 @@ const CERTIFICATES: &[&str] = &[
     "extended",
     "revoked-sha1",
     "short-hash",
+    "policy-uri",
 ];
 const DOCUMENTS: &[&str] = &["binary.sig", "text.sig", "detached.asc"];
 

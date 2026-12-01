@@ -61,6 +61,7 @@ fn vectors() {
             &[(Verdict::Verified, 3), (Verdict::Refused, 1)],
         ),
         ("expired", &[(Verdict::Verified, 1)]),
+        ("policy-uri", &[(Verdict::Verified, 3)]),
     ] {
         let data = vector(&format!("{name}.pgp"));
         let packets = compare::read(&data).unwrap();
@@ -107,6 +108,7 @@ fn vectors() {
         ("late.sig", "extended"),
         ("revoked-subkey.sig", "short-hash"),
         ("before-expiry.sig", "expired"),
+        ("critical-policy.sig", "policy-uri"),
     ] {
         check(
             &compare::read(&vector(signatures)).unwrap(),
@@ -125,7 +127,7 @@ fn vectors() {
             message.text(),
         );
     }
-    assert_eq!(checked, 20);
+    assert_eq!(checked, 22);
 
     // An Ed25519 signature over SHA2-224, which both refuse with every key.
     let [signature] = &compare::read(&vector("sha224.sig")).unwrap().signatures[..] else {

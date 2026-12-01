@@ -65,9 +65,9 @@
 //! - **Critical subpackets** refuse their signature unless irongall
 //!   implements them or their meaning cannot change what a signature is
 //!   worth, though §5.2.3.7 lets a reader recognize one without implementing
-//!   it. The [`signature`] module lists them. Among those that refuse are a
-//!   policy URI, which GnuPG accepts, and a signer's user ID, which GnuPG
-//!   refuses too.
+//!   it. The [`signature`] module lists them. A policy URI refuses nothing,
+//!   as in GnuPG and Sequoia. A signer's user ID does, as in GnuPG, and
+//!   Sequoia accepts it.
 //! - **Malformed subpackets** refuse their signature: one of a type irongall
 //!   reads that is not of the type's form, among them a Primary User ID
 //!   whose Boolean is neither 0 nor 1, and one of a type it keeps without

@@ -60,10 +60,10 @@
 //! - A hashed subpacket marked critical that irongall does not honor (RFC 9580
 //!   §5.2.3.7). It honors the types it decodes, but for exportability and
 //!   revocability, and those whose meaning cannot change what a signature is
-//!   worth: algorithm preferences, features, key server preferences, and the
-//!   preferred key server. Any other type marked critical refuses the
-//!   signature, among them exportability, trust signatures and their regular
-//!   expressions, revocability, revocation keys, notations, policy URIs,
+//!   worth: algorithm preferences, features, key server preferences, the
+//!   preferred key server, and the policy URI. Any other type marked critical
+//!   refuses the signature, among them exportability, trust signatures and
+//!   their regular expressions, revocability, revocation keys, notations,
 //!   signers' user IDs, signature targets, and intended recipients. §5.2.3.7
 //!   lets a reader recognize a type without implementing it; irongall refuses
 //!   one it would otherwise ignore, since its signer asked that it not be

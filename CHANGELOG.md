@@ -66,11 +66,11 @@ public API changes, since a verifier's verdicts are part of its contract.
 
 ### Security
 
-- A signature that marks a Policy URI or a Signer's User ID critical is
-  refused, as a critical subpacket irongall does not honor: its signer asks
-  that the subpacket not be ignored, and irongall acts on neither. Earlier
-  releases ignored both. GnuPG, Sequoia, and OpenPGP.js do not mark either
-  critical unless asked to.
+- A signature that marks a Signer's User ID critical is refused, as a
+  critical subpacket irongall does not honor: its signer asks that the
+  subpacket not be ignored, and irongall does not say which of a key's user
+  IDs signed. Earlier releases ignored it. GnuPG refuses it too. GnuPG,
+  Sequoia, and OpenPGP.js do not mark it critical unless asked to.
 - A certificate's statement that says it is not exportable grants nothing,
   as RFC 9580 §5.2.3.19 means it for its maker alone, and still restricts:
   one that governs refuses its certificate or subkey as

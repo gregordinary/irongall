@@ -1,0 +1,43 @@
+# off=0 ctb=98 tag=6 hlen=2 plen=51
+:public key packet:
+	version 4, algo 22, created 1770940800, expires 0
+	pkey[0]: [80 bits] ed25519 (1.3.6.1.4.1.11591.15.1)
+	pkey[1]: [263 bits]
+	keyid: 1370FCF733BFE95B
+# off=53 ctb=b4 tag=13 hlen=2 plen=54
+:user ID packet: "irongall test, policy-uri <policy-uri@example.invalid>"
+# off=109 ctb=88 tag=2 hlen=2 plen=179
+:signature packet: algo 22, keyid 1370FCF733BFE95B
+	version 4, created 1770940800, md5len 0, sigclass 0x13
+	digest algo 10, begin of digest d6 ac
+	hashed subpkt 33 len 21 (issuer fpr v4 B24B6B20475904439D76623B1370FCF733BFE95B)
+	hashed subpkt 2 len 4 (sig created 2026-02-13)
+	critical hashed subpkt 26 len 30 (policy: https://example.invalid/policy)
+	hashed subpkt 27 len 1 (key flags: 03)
+	hashed subpkt 11 len 4 (pref-sym-algos: 9 8 7 2)
+	hashed subpkt 34 len 1 (pref-aead-algos: 2)
+	hashed subpkt 21 len 5 (pref-hash-algos: 10 9 8 11 2)
+	hashed subpkt 22 len 3 (pref-zip-algos: 2 3 1)
+	hashed subpkt 30 len 1 (features: 07)
+	hashed subpkt 23 len 1 (keyserver preferences: 80)
+	subpkt 16 len 8 (issuer key ID 1370FCF733BFE95B)
+	data: [252 bits]
+	data: [255 bits]
+# off=290 ctb=b8 tag=14 hlen=2 plen=51
+:public sub key packet:
+	version 4, algo 22, created 1770940800, expires 0
+	pkey[0]: [80 bits] ed25519 (1.3.6.1.4.1.11591.15.1)
+	pkey[1]: [263 bits]
+	keyid: 36B25FF30380BC71
+# off=343 ctb=89 tag=2 hlen=3 plen=271
+:signature packet: algo 22, keyid 1370FCF733BFE95B
+	version 4, created 1770940800, md5len 0, sigclass 0x18
+	digest algo 10, begin of digest b8 de
+	hashed subpkt 33 len 21 (issuer fpr v4 B24B6B20475904439D76623B1370FCF733BFE95B)
+	hashed subpkt 2 len 4 (sig created 2026-02-13)
+	critical hashed subpkt 26 len 30 (policy: https://example.invalid/policy)
+	hashed subpkt 27 len 1 (key flags: 02)
+	subpkt 16 len 8 (issuer key ID 1370FCF733BFE95B)
+	subpkt 32 len 117 (signature: v4, class 0x19, algo 22, digest algo 10)
+	data: [253 bits]
+	data: [256 bits]

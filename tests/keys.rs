@@ -76,6 +76,7 @@ fn keys_read_as_gnupg_reads_them() {
         ("revoked-sha1", &[Shape::Ed25519]),
         ("short-hash", &[Shape::Ed25519, Shape::Ed25519]),
         ("expired", &[Shape::Ed25519]),
+        ("policy-uri", &[Shape::Ed25519, Shape::Ed25519]),
     ] {
         let data = fs::read(directory.join(format!("{name}.pgp"))).unwrap();
         let colons = fs::read_to_string(directory.join(format!("{name}.colons"))).unwrap();
@@ -128,5 +129,5 @@ fn keys_read_as_gnupg_reads_them() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 25, "keys checked");
+    assert_eq!(checked, 27, "keys checked");
 }

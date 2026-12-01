@@ -686,6 +686,13 @@ fn gnupg_certificates() {
         [Ok((february_tenth, None)), Err(Reason::SubkeyRevoked)]
     );
     assert!(vector("gnupg/short-hash.colons").contains("\nsub:r:"));
+    // Each of its statements names the policy it was made under, marked
+    // critical, which changes nothing it grants.
+    let february_thirteenth = 1_770_940_800;
+    assert_eq!(
+        standings("policy-uri"),
+        [Ok((february_thirteenth, None)); 2]
+    );
     // Made to expire a day after it was made, as GnuPG lists it.
     assert_eq!(
         standings("expired"),
@@ -715,6 +722,7 @@ fn gnupg_certificates() {
         "extended",
         "short-hash",
         "expired",
+        "policy-uri",
     ];
     for name in judged {
         assert_eq!(lapse(name), Ok(listed(name)), "{name}");
@@ -746,6 +754,7 @@ fn gnupg_documents() {
             "revoked-sha1",
             "short-hash",
             "expired",
+            "policy-uri",
         ]
         .map(gnupg),
     );
@@ -852,6 +861,27 @@ fn gnupg_documents() {
         .unwrap_err();
     assert_eq!(refusal.reason(), Reason::SubkeyRevoked);
     assert_eq!(refusal.key(), Some(subkey.fingerprint()));
+
+    // Naming the policy it was made under, marked critical, as the binding of
+    // the subkey that made it does. GnuPG verifies it.
+    let policy_uri = gnupg("policy-uri");
+    let critical = document::detached(&vector_bytes("gnupg/critical-policy.sig")).unwrap();
+    let status = vector("gnupg/critical-policy.verify");
+    let subkey = policy_uri.subkeys()[0].key();
+    assert!(status.contains(&alloc::format!("VALIDSIG {}", subkey.fingerprint())));
+    let verified = keyring
+        .verify(&policy, MARCH_2026, critical.signatures(), &document)
+        .unwrap();
+    assert_eq!(verified.key(), subkey);
+    let [named] = verified
+        .signature()
+        .hashed_subpackets()
+        .filter(|subpacket| subpacket.subpacket_type() == SubpacketType::POLICY_URI)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one policy URI");
+    };
+    assert!(named.is_critical());
 
     // Made by `expired` within its one day of life. Judged once the key has
     // expired, GnuPG reports it made by an expired key, and irongall refuses

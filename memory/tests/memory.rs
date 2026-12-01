@@ -306,6 +306,12 @@ const CASES: &[Case] = &[
         9,
         judged_under_every_hash,
     ),
+    limited(
+        "statements under every number of a hash algorithm, judged",
+        Kind::Judgement,
+        257,
+        judged_under_every_hash_number,
+    ),
 ];
 
 /// GnuPG's certificates, judged, and the documents it signed, read.
@@ -956,28 +962,55 @@ fn widest_rsa_key(tag: u8, created: u32) -> Vec<u8> {
     packet(tag, &body)
 }
 
-/// Statements, `count` of them, under each hash algorithm in turn, over a
-/// user ID and a subkey of a certificate whose keys are the widest irongall
-/// verifies with: what judging holds for each hash algorithm and for a key's
-/// arithmetic, whatever the certificate's size. Each is the smallest the
-/// primary key may have made, its integer zero.
-fn judged_under_every_hash(count: usize) -> (usize, Measured) {
+/// The hash algorithms irongall implements.
+const IMPLEMENTED: [u8; 7] = [2, 8, 9, 10, 11, 12, 14];
+
+/// Statements, `count` of them, under each of `hashes` in turn, over a user
+/// ID and a subkey of a certificate whose keys `key` makes: what judging
+/// holds for each hash algorithm and for a key's arithmetic, whatever the
+/// certificate's size. Each is the smallest the primary key may have made:
+/// of its algorithm, and of as many `integers` as that algorithm's signatures
+/// hold, each zero.
+fn judge_under(
+    hashes: impl Iterator<Item = u8> + Clone,
+    count: usize,
+    key: fn(u8, u32) -> Vec<u8>,
+    algorithm: u8,
+    integers: usize,
+) -> (usize, Measured) {
     let statements = |signature_type: u8| -> Vec<u8> {
-        (0..count)
-            .flat_map(|index| {
-                let mut statement = smallest_signature(signature_type);
-                statement[2] = 1;
-                statement[3] = [2, 8, 9, 10, 11, 12, 14][index % 7];
-                packet(2, &[&statement[..], &[0, 0]].concat())
+        let hashes = hashes.clone().cycle().take(count);
+        hashes
+            .flat_map(|hash| {
+                let mut statement = smallest_signature(signature_type).to_vec();
+                statement[2] = algorithm;
+                statement[3] = hash;
+                statement.resize(statement.len() + 2 * integers, 0);
+                packet(2, &statement)
             })
             .collect()
     };
-    let mut input = widest_rsa_key(6, PRIMARY_CREATED);
+    let mut input = key(6, PRIMARY_CREATED);
     input.extend(packet(13, b"a"));
     input.extend(statements(0x10));
-    input.extend(widest_rsa_key(14, PRIMARY_CREATED));
+    input.extend(key(14, PRIMARY_CREATED));
     input.extend(statements(0x18));
     (input.len(), judge(&input))
+}
+
+/// Under each hash algorithm irongall implements, by the widest keys it
+/// verifies with.
+fn judged_under_every_hash(count: usize) -> (usize, Measured) {
+    judge_under(IMPLEMENTED.into_iter(), count, widest_rsa_key, 1, 1)
+}
+
+/// Under every number a hash algorithm may have, those irongall does not
+/// implement first: anyone can append such statements to a certificate.
+fn judged_under_every_hash_number(count: usize) -> (usize, Measured) {
+    let numbers = (0..=u8::MAX)
+        .filter(|number| !IMPLEMENTED.contains(number))
+        .chain(IMPLEMENTED);
+    judge_under(numbers, count, ed25519_legacy_key, 22, 2)
 }
 
 /// The smallest subkeys of the primary key's version, 6, of an algorithm

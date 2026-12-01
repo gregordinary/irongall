@@ -607,10 +607,9 @@ pub(crate) struct PrimaryChecks<'k> {
 }
 
 /// What a version 4 signature hashes before what follows its subject's
-/// first part, under each hash algorithm hashed with so far, or the reason
-/// no signature over it verifies: a hash algorithm irongall does not
-/// implement, or a key too long for the framing.
-type Hashed = Vec<(HashAlgorithm, Result<Context, VerifyError>)>;
+/// first part, under each hash algorithm hashed with so far: at most as many
+/// as irongall implements, since nothing is hashed under any other.
+type Hashed = Vec<(HashAlgorithm, Context)>;
 
 impl<'k> PrimaryChecks<'k> {
     pub(crate) fn new(primary: &'k PublicKey) -> PrimaryChecks<'k> {
@@ -807,19 +806,16 @@ impl<'k> PrimaryChecks<'k> {
     /// A context under `algorithm` that has hashed the primary key as a
     /// version 4 signature frames it.
     fn hashed_primary(&mut self, algorithm: HashAlgorithm) -> Result<Context, VerifyError> {
-        if let Some((_, hashed)) = self.hashed.iter().find(|(held, _)| *held == algorithm) {
-            return hashed.clone();
+        if let Some(hashed) = held(&self.hashed, algorithm) {
+            return Ok(hashed);
         }
-        let primary = self.primary.key();
-        let hashed = Context::new(algorithm)
-            .ok_or(VerifyError::UnsupportedHash)
-            .and_then(|mut context| {
-                key::frame_for_hashing(Version::V4, primary.body(), |data| context.update(data))
-                    .ok_or(VerifyError::BadSignature)?;
-                Ok(context)
-            });
-        hold(&mut self.hashed, algorithm, &hashed);
-        hashed
+        let mut context = Context::new(algorithm).ok_or(VerifyError::UnsupportedHash)?;
+        key::frame_for_hashing(Version::V4, self.primary.key().body(), |data| {
+            context.update(data);
+        })
+        .ok_or(VerifyError::BadSignature)?;
+        hold(&mut self.hashed, algorithm, &context);
+        Ok(context)
     }
 
     /// A context under `algorithm` that has hashed the primary key and
@@ -830,33 +826,38 @@ impl<'k> PrimaryChecks<'k> {
         algorithm: HashAlgorithm,
         over: Over<'k>,
     ) -> Result<Context, VerifyError> {
-        if let Some((held, hashed)) = &self.part
-            && held.same(over)
+        if let Some((part, hashed)) = &self.part
+            && part.same(over)
         {
-            if let Some((_, hashed)) = hashed.iter().find(|(held, _)| *held == algorithm) {
-                return hashed.clone();
+            if let Some(hashed) = held(hashed, algorithm) {
+                return Ok(hashed);
             }
         } else {
             self.part = Some((over, Vec::new()));
         }
-        let hashed = self.hashed_primary(algorithm).and_then(|mut context| {
-            over.hash(Version::V4, &mut context)?;
-            Ok(context)
-        });
-        if let Some((_, held)) = &mut self.part {
-            hold(held, algorithm, &hashed);
+        let mut context = self.hashed_primary(algorithm)?;
+        over.hash(Version::V4, &mut context)?;
+        if let Some((_, hashed)) = &mut self.part {
+            hold(hashed, algorithm, &context);
         }
-        hashed
+        Ok(context)
     }
+}
+
+/// What is held under `algorithm`, if anything is.
+fn held(hashed: &Hashed, algorithm: HashAlgorithm) -> Option<Context> {
+    hashed
+        .iter()
+        .find(|(held, _)| *held == algorithm)
+        .map(|(_, context)| context.clone())
 }
 
 /// Holds what is hashed under `algorithm`, in room for no more than that: a
 /// hash's state takes some four hundred octets, and few certificates are
-/// signed under more than one algorithm, or any under more than irongall
-/// implements.
-fn hold(held: &mut Hashed, algorithm: HashAlgorithm, hashed: &Result<Context, VerifyError>) {
-    held.reserve_exact(1);
-    held.push((algorithm, hashed.clone()));
+/// signed under more than one algorithm.
+fn hold(hashed: &mut Hashed, algorithm: HashAlgorithm, context: &Context) {
+    hashed.reserve_exact(1);
+    hashed.push((algorithm, context.clone()));
 }
 
 /// A signature whose hash prefix is that of its hash over a part of a

@@ -148,6 +148,10 @@ public API changes, since a verifier's verdicts are part of its contract.
   size, and 8 KiB, which does not grow with it. 0.2.0 stated 6 times, and
   took up to 7.6 times for a certificate packed with user IDs of one octet,
   and 12 times for one of a few hundred octets.
+- Judging a version 4 certificate holds nothing for a statement over a hash
+  irongall does not implement. Earlier releases held some four hundred
+  octets, twice, for each number of such a hash, so statements that anyone
+  can append to a certificate made judging one of 11 KB hold over 200 KB.
 - Combining a keyring's certificates holds at most 44 times the keyring's
   size, and 1 KiB. 0.2.0 stated 44 times, and took 44.5 for a certificate
   that repeats an empty user ID.

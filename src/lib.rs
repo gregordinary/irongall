@@ -112,25 +112,31 @@
 //!   RNP do. Sequoia and Bouncy Castle also end a line at a lone carriage
 //!   return, and a text signature they make over a text that has one does
 //!   not verify: read that way, a line feed could be replaced by a carriage
-//!   return and the signature still hold. A text signature verifies over no
-//!   document that is not UTF-8, since §5.2.4 has the text it is made over
-//!   encoded so. GnuPG and rPGP hash the octets whatever their encoding, and
-//!   verify it.
+//!   return and the signature still hold. GnuPG also drops a NUL among the
+//!   carriage returns it drops, and its text signature over a text that has
+//!   one there does not verify over it: a NUL is part of the text. A text
+//!   signature verifies over no document that is not UTF-8, since §5.2.4 has
+//!   the text it is made over encoded so. GnuPG and rPGP hash the octets
+//!   whatever their encoding, and verify it.
 //! - **Intended recipients** named in a signature's hashed area refuse it as
 //!   a signature over a document: §5.2.3.36 makes such a signature valid
 //!   only within an encrypted message sent to one of them, and irongall
 //!   verifies outside one. GnuPG does not act on the subpacket, and Sequoia
 //!   acts on it only when it decrypts. One in the unhashed area, which
 //!   anyone can add, refuses nothing.
-//! - **Cleartext signed messages** are read as GnuPG reads them: each line
-//!   loses its trailing carriage returns with the trailing spaces and tabs
-//!   §7.1 names. A line beginning with a dash must be dash-escaped, and
-//!   only blank lines may come before or after the message, where GnuPG
-//!   keeps such a line as it is and skips text around the message.
+//! - **Cleartext signed messages** are read as GnuPG reads them, but for a
+//!   NUL: each line loses its trailing carriage returns with the trailing
+//!   spaces and tabs §7.1 names. GnuPG drops a NUL among them too, which §7.1
+//!   does not name, and its signature over a text that has one there does not
+//!   verify. A line beginning with a dash must be dash-escaped, and only blank
+//!   lines may come before or after the message, where GnuPG keeps such a line
+//!   as it is and skips text around the message.
 //! - **Armor** must be laid out as §6.2 gives it, with only blank lines
 //!   between blocks. A block without armor headers may lack the blank line
-//!   before its data, as GnuPG, Sequoia, and RNP allow. GnuPG also allows a
-//!   block with headers to lack it, and skips text around blocks.
+//!   before its data, as Sequoia and RNP allow. GnuPG reads such a block of
+//!   certificates or of detached signatures, and one with headers that lacks
+//!   the line, but reports an error with it, and refuses a cleartext signed
+//!   message whose signatures are in one. GnuPG also skips text around blocks.
 //! - **Key flags** must grant a key the right to sign: a key whose
 //!   self-signatures in force state none signs nothing (§5.2.3.29). GnuPG
 //!   infers what such a key may do from its algorithm, and accepts its

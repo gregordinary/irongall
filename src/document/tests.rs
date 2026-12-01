@@ -128,9 +128,10 @@ fn a_gnupg_text_signature_verifies_over_the_text() {
     );
 }
 
-/// The text of each body, read as GnuPG 2.4.4 reads it. Each case was
-/// measured by wrapping a GnuPG detached text signature over the expected
-/// text around the body, and asking GnuPG to verify the message.
+/// The text of each body, read as GnuPG 2.4.4 reads it, but for a NUL at the
+/// end of a line. Each case was measured by wrapping a GnuPG detached text
+/// signature over the expected text around the body, and asking GnuPG to
+/// verify the message.
 #[test]
 fn the_text_is_read_as_gnupg_reads_it() {
     for (body, text) in [
@@ -155,6 +156,16 @@ fn the_text_is_read_as_gnupg_reads_it() {
             b"- -----BEGIN PGP SIGNATURE-----",
             b"-----BEGIN PGP SIGNATURE-----",
         ),
+    ] {
+        let message = cleartext(&message("", body, UNREAD)).unwrap();
+        assert_eq!(message.text(), text, "{body:?}");
+    }
+
+    // GnuPG drops the NUL, and the whitespace before it, from each.
+    for (body, text) in [
+        (&b"foo\0\nbar"[..], &b"foo\0\r\nbar"[..]),
+        (b"foo\nbar\0", b"foo\r\nbar\0"),
+        (b"foo \0\r\nbar", b"foo \0\r\nbar"),
     ] {
         let message = cleartext(&message("", body, UNREAD)).unwrap();
         assert_eq!(message.text(), text, "{body:?}");

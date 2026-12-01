@@ -69,6 +69,10 @@ public API changes, since a verifier's verdicts are part of its contract.
 - The Conformance section lists that user IDs longer than 2048 octets and
   user attributes are passed over, and that what is stated over one does not
   restrict.
+- The documentation says where GnuPG reads a text and armor otherwise: it
+  drops a NUL that ends a line of a text, which irongall keeps, and it reads a
+  block that lacks the blank line before its data with an error, or refuses
+  it. Earlier releases documented both as read as GnuPG reads them.
 
 ### Security
 

@@ -572,8 +572,8 @@ fn canonical(text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `text` as GnuPG reads it, written directly: every run of CRs before an LF,
-/// and the run that ends the text, dropped, and then a CR before every LF.
+/// `text` as GnuPG reads its CRs, written directly: every run of CRs before an
+/// LF, and the run that ends the text, dropped, and then a CR before every LF.
 fn gnupg_canonical(text: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     for &octet in text {
@@ -609,6 +609,10 @@ fn line_endings() {
         (b"\r", b"\r", b""),
         (b"a \t\n", b"a \t\r\n", b"a \t\r\n"),
         (b"a\r \n", b"a\r \r\n", b"a\r \r\n"),
+        // GnuPG drops a NUL there, and irongall does not.
+        (b"a\0\nb\0", b"a\0\r\nb\0", b"a\0\r\nb\0"),
+        (b"a\0\r\r\n", b"a\0\r\r\n", b"a\0\r\n"),
+        (b"a\r\0\n", b"a\r\0\r\n", b"a\r\0\r\n"),
     ] {
         assert_eq!(gnupg_canonical(text), gnupg, "{text:?}");
         assert_eq!(

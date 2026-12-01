@@ -28,7 +28,7 @@ pub enum Subject<'a> {
     ///
     /// A line ends at an LF, with or without a CR before it, and any other
     /// CR is part of the text. A text signature also verifies over the
-    /// document as GnuPG reads it, without the CRs that come before a line's
+    /// document as GnuPG reads its CRs, without those that come before a line's
     /// CR LF or end the document. It verifies over no document that is not
     /// UTF-8, which RFC 9580 §5.2.4 has the text it is made over encoded in;
     /// a binary signature verifies over any octets.
@@ -1342,7 +1342,8 @@ impl Encoding {
 ///   is part of the text. OpenPGP.js hashes a text so, and so does rPGP,
 ///   apart from its signer making a CR that ends the text a line ending.
 /// - As above, but the CRs before a line's CR LF, and those that end the
-///   text, are dropped. GnuPG and RNP hash a text so.
+///   text, are dropped. GnuPG and RNP hash a text so. GnuPG drops a NUL among
+///   them too, which is no line ending, and is not followed.
 /// - A line also ends at a lone CR. Sequoia and Bouncy Castle hash a text
 ///   so.
 ///

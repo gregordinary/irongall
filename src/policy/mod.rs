@@ -449,8 +449,8 @@ impl Policy {
     /// as a binary one (0x00).
     ///
     /// A text signature is made over a document with its line endings made
-    /// CR LF, so it verifies over every form of the document that differs
-    /// only in the CRs before its LFs and at its end: it does not fix the
+    /// CR LF, so it verifies over other forms of the document, which differ
+    /// in the CRs before its LFs and at its end alone: it does not fix the
     /// document's exact octets. The document must be UTF-8
     /// ([`Reason::NotUtf8`]). The signer chooses the type, and the
     /// signature's hash covers it, so no one else can change it.

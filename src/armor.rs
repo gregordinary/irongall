@@ -32,11 +32,11 @@
 //!   signature covers the headers, and they are returned uninterpreted, as
 //!   they appear but for the whitespace that ends their line.
 //! - A block without armor headers may lack the blank line before its data,
-//!   as GnuPG, Sequoia, and RNP read it, and as RFC 9580 §6.2.2 asks of a
-//!   reader faced with malformed headers. A first line that is not a header
-//!   and holds only base64 characters and whitespace begins the data. A
-//!   header holds a colon and the data cannot, so a colon-free word there,
-//!   such as `Comment`, is read as data.
+//!   as Sequoia and RNP read it, and as RFC 9580 §6.2.2 asks of a reader
+//!   faced with malformed headers. A first line that is not a header and
+//!   holds only base64 characters and whitespace begins the data. A header
+//!   holds a colon and the data cannot, so a colon-free word there, such as
+//!   `Comment`, is read as data.
 //! - A `Hash` header must be a comma-separated list of hash algorithm names,
 //!   as RFC 9580 Table 23 spells them, each name optionally surrounded by
 //!   spaces or tabs. RFC 9580 §6.2.2.3 requires a verifier to decline every
@@ -52,8 +52,8 @@
 //! unencoded ahead of an armored signature block, are read by
 //! [`document::cleartext`](crate::document::cleartext) with the same rules,
 //! but for the text itself. A line of the text loses only the spaces, tabs,
-//! and carriage returns it ends with, as GnuPG reads it, so other whitespace
-//! at its end, such as a form feed, is part of what is signed.
+//! and carriage returns it ends with, so any other octet at its end, such as
+//! a form feed or a NUL, is part of what is signed.
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -315,13 +315,14 @@ const SIGNATURE_HEADER_LINE: &[u8] = b"-----BEGIN PGP SIGNATURE-----";
 /// §7): the text its signatures are made over, in the form they are made
 /// over it, and the armored block holding them.
 ///
-/// The text is read as GnuPG reads it, and as RFC 9580 §7.1 and §7.2
-/// describe: each line has its dash-escape removed and then its trailing
-/// spaces, tabs, and carriage returns, and the lines are joined with CR LF.
-/// The line ending before the signature block is not part of the text. RFC
-/// 9580 names only spaces and tabs as trailing whitespace; GnuPG removes
-/// carriage returns as well, and the text is read as GnuPG reads it, so that
-/// a message GnuPG verifies verifies here too.
+/// The text is read as RFC 9580 §7.1 and §7.2 describe: each line has its
+/// dash-escape removed and then its trailing spaces, tabs, and carriage
+/// returns, and the lines are joined with CR LF. The line ending before the
+/// signature block is not part of the text. RFC 9580 names only spaces and
+/// tabs as trailing whitespace; GnuPG removes carriage returns as well, and
+/// so does this, so that a message GnuPG verifies verifies here too. GnuPG
+/// also removes a NUL there, which is kept: a NUL is no whitespace, and a
+/// signature that let one come and go would not fix the text.
 ///
 /// Every line that begins with a dash must be dash-escaped, as RFC 9580 §7.2
 /// requires of whatever made the message, apart from the line that opens the

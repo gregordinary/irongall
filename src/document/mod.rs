@@ -75,13 +75,13 @@
 //! # What is read
 //!
 //! - A cleartext signed message is read as [`armor`] reads a
-//!   block, and its text as GnuPG reads it: each line has its dash-escape
-//!   removed, then its trailing spaces, tabs, and carriage returns, and the
-//!   lines are joined with CR LF, without the line ending before the
-//!   signatures. A line of the text that begins with a dash and is not
-//!   dash-escaped is refused, as is any armor header but a well-formed
-//!   `Hash` header (RFC 9580 §7.1), and anything but blank lines before or
-//!   after the message.
+//!   block, and its text as GnuPG reads it, but for a NUL at the end of a
+//!   line, which GnuPG drops: each line has its dash-escape removed, then its
+//!   trailing spaces, tabs, and carriage returns, and the lines are joined
+//!   with CR LF, without the line ending before the signatures. A line of the
+//!   text that begins with a dash and is not dash-escaped is refused, as is
+//!   any armor header but a well-formed `Hash` header (RFC 9580 §7.1), and
+//!   anything but blank lines before or after the message.
 //! - A detached signature file is armored if its first octet is not that of
 //!   a packet header. Its armor label is not checked; the packets decide what
 //!   it holds.
@@ -172,9 +172,9 @@ pub fn cleartext(input: &[u8]) -> Result<Cleartext, DocumentError> {
 ///
 /// A binary signature (0x00) is made over the file's exact octets, and a
 /// text signature (0x01) over the file with its line endings made CR LF, so
-/// a text signature verifies over every form of the file that differs only
-/// in the CRs before its LFs and at its end, if the file is UTF-8, and over
-/// no file that is not. The signer chooses the type. A
+/// a text signature does not fix the CRs before the file's LFs and at its
+/// end: it verifies over other forms of the file, which differ in those alone.
+/// It verifies over no file that is not UTF-8. The signer chooses the type. A
 /// caller verifying a file whose every octet counts refuses text signatures
 /// with [`Policy::with_text_signatures`].
 ///

@@ -71,15 +71,16 @@
 //!   self-signature does. A revocation that names in its hashed area the
 //!   signature it revokes withdraws that one alone (§5.2.3.33); if what it
 //!   names is none of the self-signatures over its object, what it withdraws
-//!   irongall cannot tell, and it refuses the certificate rather than withdraw
-//!   one or not. A self-signature that says it is not revocable is not
-//!   withdrawn (§5.2.3.20), whether it grants or restricts; a key or subkey
+//!   irongall cannot tell, and rather than withdraw one or not, it refuses the
+//!   certificate while a self-signature it may have been meant for, one no
+//!   newer than it, governs. A self-signature that says it is not revocable is
+//!   not withdrawn (§5.2.3.20), whether it grants or restricts; a key or subkey
 //!   revocation counts all the same. A self-signature that is no longer valid
 //!   neither grants nor restricts, and the newest of the older ones that still
 //!   are governs in its place; a user ID with none is no longer bound to the
 //!   key, and says nothing about it. A certification revocation that has
 //!   itself expired may have ceased to withdraw what it did, so it refuses the
-//!   certificate rather than withdraw it or not.
+//!   certificate in the same way, rather than withdraw it or not.
 //! - A self-signature's expiration is its own to state only if irongall
 //!   honors it and it rests on a hash on which it may grant, as set out
 //!   below. One it does not honor, or over a hash it refuses, does not

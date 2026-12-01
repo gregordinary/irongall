@@ -2643,6 +2643,26 @@ fn a_withdrawal_counts_from_when_it_is_made() {
         assert_eq!(judged(&certificate, end - 1, &exact), lasting);
         assert_eq!(judged(&certificate, end, &exact), refused);
         assert_eq!(judged(&certificate, NOW, &exact), refused);
+        // Not once a newer self-signature over the object governs.
+        for (created, expected) in [
+            (withdrawn, refused),
+            (
+                withdrawn + 1,
+                match flags {
+                    CERTIFY => Err(Reason::PrimaryMayNotSign),
+                    _ => lasting,
+                },
+            ),
+        ] {
+            let renewed = forge::certificate(&[
+                &primary.primary(),
+                &forge::user_id(USER_ID),
+                &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
+                &expiring.clone().over_user_id(&primary, USER_ID),
+                &certification(&primary, created, Some(flags), None),
+            ]);
+            assert_eq!(judged(&renewed, NOW, &exact), expected, "{created}");
+        }
     }
 
     // A key or subkey revocation counts whenever it is made.

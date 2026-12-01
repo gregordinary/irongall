@@ -98,9 +98,10 @@ public API changes, since a verifier's verdicts are part of its contract.
   Earlier releases applied it to any time, so a document judged as of the
   past could be accepted from a key that a user ID in force then kept from
   signing. A certification revocation that has expired refuses its
-  certificate, as `Reason::UnhonoredSelfSignature`; earlier releases let it
-  withdraw what it did while it lasted. Key and subkey revocations still
-  count whenever they were made.
+  certificate, as `Reason::UnhonoredSelfSignature`, unless a newer
+  self-signature over its object governs; earlier releases let it withdraw
+  what it did while it lasted. Key and subkey revocations still count
+  whenever they were made.
 - Once a self-signature over a user ID or over the primary key has expired,
   the newest older one that has not governs again, as RFC 9580 §5.2.3.10
   selects the most recent valid self-signature. Earlier releases let the
@@ -121,7 +122,8 @@ public API changes, since a verifier's verdicts are part of its contract.
   self-signature over its object that was no newer, so a revocation of an
   older certification lifted the restriction a newer one stated. One that
   names none of the self-signatures over its object refuses the certificate,
-  as `Reason::UnhonoredSelfSignature`.
+  as `Reason::UnhonoredSelfSignature`, unless a newer self-signature over the
+  object governs.
 - Judging a version 4 certificate hashes the primary key and a subkey once
   for each hash algorithm of the back-signatures the subkey's governing
   bindings embed, rather than once for each back-signature. Each key may be

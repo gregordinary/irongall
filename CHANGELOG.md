@@ -134,6 +134,16 @@ public API changes, since a verifier's verdicts are part of its contract.
   hashed the octets whatever they were, so a text signature over a file that
   is no text, such as an archive, verified over it with CRs added before its
   LFs, or dropped. A binary signature verifies over any octets, as before.
+- Judging a certificate allocates less: at most 4 times the certificate's
+  size, and 8 KiB, which does not grow with it. 0.2.0 stated 6 times, and
+  took up to 7.6 times for a certificate packed with user IDs of one octet,
+  and 12 times for one of a few hundred octets.
+- Combining a keyring's certificates holds at most 44 times the keyring's
+  size, and 1 KiB. 0.2.0 stated 44 times, and took 44.5 for a certificate
+  that repeats an empty user ID.
+- SECURITY.md states these bounds, and that sorting is the work that grows
+  faster than the input; the memory harness holds them for small
+  certificates as for large.
 
 ## [0.2.0] - 2026-11-13
 

@@ -819,7 +819,7 @@ impl<'k> PrimaryChecks<'k> {
                     .ok_or(VerifyError::BadSignature)?;
                 Ok(context)
             });
-        self.hashed.push((algorithm, hashed.clone()));
+        hold(&mut self.hashed, algorithm, &hashed);
         hashed
     }
 
@@ -845,10 +845,19 @@ impl<'k> PrimaryChecks<'k> {
             Ok(context)
         });
         if let Some((_, held)) = &mut self.part {
-            held.push((algorithm, hashed.clone()));
+            hold(held, algorithm, &hashed);
         }
         hashed
     }
+}
+
+/// Holds what is hashed under `algorithm`, in room for no more than that: a
+/// hash's state takes some four hundred octets, and few certificates are
+/// signed under more than one algorithm, or any under more than irongall
+/// implements.
+fn hold(held: &mut Hashed, algorithm: HashAlgorithm, hashed: &Result<Context, VerifyError>) {
+    held.reserve_exact(1);
+    held.push((algorithm, hashed.clone()));
 }
 
 /// A signature whose hash prefix is that of its hash over a part of a

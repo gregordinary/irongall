@@ -253,7 +253,7 @@ use crate::packet::Version;
 use crate::signature::{
     self, DocumentHash, Over, PrimaryChecks, Signature, SignatureType, SubpacketType, Verifier,
 };
-use statements::{Statement, Statements};
+use statements::{Placed, Statement, Statements};
 
 /// The rules a signature is judged by.
 ///
@@ -873,18 +873,13 @@ impl<'a> Authority<'a> {
         });
         let mut standings = Vec::with_capacity(certificate.subkeys().len().saturating_add(1));
         standings.push(primary);
-        for (index, (subkey, over_subkey)) in certificate
-            .subkeys()
-            .iter()
-            .zip(&statements.subkeys)
-            .enumerate()
-        {
+        for (index, subkey) in certificate.subkeys().iter().enumerate() {
             standings.push(anchor.and_then(|lapse| {
                 let accepted = statements.accepts_subkey(index);
                 subkey_standing(
                     &mut checks,
                     subkey,
-                    over_subkey,
+                    statements.over_subkey(index),
                     accepted,
                     policy,
                     now,
@@ -1089,12 +1084,12 @@ fn has_expired(signature: &Signature, now: u64) -> bool {
 
 /// The statements among `statements` whose type `signature_type` accepts.
 fn of_type<'s>(
-    statements: &[Statement<'s>],
+    statements: &[Placed<'s>],
     signature_type: impl Fn(SignatureType) -> bool,
 ) -> impl Iterator<Item = Statement<'s>> {
     statements
         .iter()
-        .copied()
+        .map(|&(_, statement)| statement)
         .filter(move |(signature, _)| signature_type(signature.signature_type()))
 }
 
@@ -1138,7 +1133,7 @@ impl<'a> Withdrawals<'a> {
     /// The certification revocations among `statements`, all over one
     /// object, made by `now` and the clock skew: what one dated later
     /// withdraws is still in force, and may be a restriction.
-    fn of(statements: &[Statement<'a>], policy: &Policy, now: u64) -> Withdrawals<'a> {
+    fn of(statements: &[Placed<'a>], policy: &Policy, now: u64) -> Withdrawals<'a> {
         let mut withdrawals = Withdrawals::default();
         for (revocation, honored) in of_type(statements, |signature_type| {
             signature_type == SignatureType::CERTIFICATION_REVOCATION
@@ -1259,7 +1254,7 @@ impl<'a> SelfSignature<'a> {
     /// weak though it has expired, since what it states is not what irongall
     /// goes by.
     fn in_force(
-        statements: &[Statement<'a>],
+        statements: &[Placed<'a>],
         user_id: Option<&'a UserId>,
         checks: &mut PrimaryChecks<'a>,
         made: &RangeInclusive<u64>,
@@ -1338,10 +1333,10 @@ impl<'a> Governing<'a> {
         .next()
         .is_some();
         let mut in_force = SelfSignature::in_force(over_key, None, checks, &made, policy, now);
-        for (user_id, over_user_id) in certificate.user_ids().iter().zip(&statements.user_ids) {
+        for (index, over_user_id) in statements.over_user_ids() {
             in_force.extend(SelfSignature::in_force(
                 over_user_id,
-                Some(user_id),
+                certificate.user_ids().get(index),
                 checks,
                 &made,
                 policy,
@@ -1448,7 +1443,7 @@ fn primary_may_sign(version: Version, governing: &Governing<'_>) -> Result<(), R
 fn subkey_standing<'a>(
     checks: &mut PrimaryChecks<'a>,
     subkey: &'a Subkey,
-    statements: &[Statement<'_>],
+    statements: &[Placed<'_>],
     accepted: bool,
     policy: &Policy,
     now: u64,

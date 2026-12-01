@@ -3433,6 +3433,92 @@ fn a_statement_restricts_wherever_it_is_placed() {
     assert_eq!(tried, 2 * (4 * (8 + 9) + (6 + 9)));
 }
 
+/// A statement found away from the part it is over counts over that part,
+/// whichever of several parts of its kind it is and wherever the statement
+/// is: each of a certificate's subkeys revoked, and each of its user IDs made
+/// to deny signing, by a statement placed with each other part.
+#[test]
+fn a_statement_out_of_place_counts_over_any_of_several_parts() {
+    for version in [Version::V4, Version::V6] {
+        let primary = Key::ed25519(1, version, CREATED);
+        let subkeys: Vec<Key> = (2..6)
+            .map(|seed| Key::ed25519(seed, version, CREATED))
+            .collect();
+        let names = ["first", "second", "third", "fourth"];
+        let later = CREATED + DAY;
+        // The packets of each part, the user IDs' and then the subkeys'.
+        let mut parts: Vec<Vec<u8>> = vec![
+            [
+                primary.primary(),
+                primary
+                    .sign(SignatureType::DIRECT_KEY, CREATED)
+                    .key_flags(CERTIFY | SIGN)
+                    .over_key(&primary),
+            ]
+            .concat(),
+        ];
+        for name in names {
+            let certified = certification_of(&primary, name, CREATED, Some(CERTIFY | SIGN), None);
+            parts.push([forge::user_id(name), certified].concat());
+        }
+        for subkey in &subkeys {
+            parts.push([subkey.subkey(), binding(&primary, subkey, CREATED, SIGN)].concat());
+        }
+        let judged = |at: usize, statement: &[u8]| {
+            let mut parts = parts.clone();
+            parts[at].extend_from_slice(statement);
+            standings(&forge::certificate(&[&parts.concat()]), NOW)
+        };
+        let granted = vec![Ok(window(CREATED, None)); 5];
+        assert_eq!(judged(0, &[]), granted);
+        for at in 0..parts.len() {
+            for (index, subkey) in subkeys.iter().enumerate() {
+                let revoked = primary
+                    .sign(SignatureType::SUBKEY_REVOCATION, later)
+                    .over_subkey(&primary, subkey);
+                let mut expected = granted.clone();
+                expected[1 + index] = Err(Reason::SubkeyRevoked);
+                assert_eq!(judged(at, &revoked), expected, "{version:?} {at} {index}");
+            }
+            for name in names {
+                let denying = certification_of(&primary, name, later, Some(CERTIFY), None);
+                let mut expected = granted.clone();
+                expected[0] = Err(Reason::PrimaryMayNotSign);
+                assert_eq!(judged(at, &denying), expected, "{version:?} {at} {name}");
+            }
+        }
+        // A newer certification counts with the older one it supersedes,
+        // though they are apart.
+        for (index, name) in names.iter().enumerate() {
+            let denying = certification_of(&primary, name, CREATED + 1, Some(CERTIFY), None);
+            let granting = certification_of(&primary, name, later, Some(CERTIFY | SIGN), None);
+            for at in 1..parts.len() {
+                let mut parts = parts.clone();
+                parts[1 + index].extend_from_slice(&denying);
+                let denied = standings(&forge::certificate(&[&parts.concat()]), NOW)[0];
+                assert_eq!(denied, Err(Reason::PrimaryMayNotSign));
+                parts[at].extend_from_slice(&granting);
+                let superseded = standings(&forge::certificate(&[&parts.concat()]), NOW)[0];
+                assert_eq!(superseded, granted[0], "{version:?} {at} {name}");
+            }
+        }
+        // And where a later statement over another part withdraws it, which
+        // shows what it was counted over.
+        for (index, name) in names.iter().enumerate() {
+            let withdrawn = |over: &str| {
+                let denying = certification_of(&primary, name, later, Some(CERTIFY), None);
+                let withdrawal = primary
+                    .sign(SignatureType::CERTIFICATION_REVOCATION, later)
+                    .over_user_id(&primary, over);
+                judged(names.len(), &[denying, withdrawal].concat())[0]
+            };
+            let other = names[(index + 1) % names.len()];
+            assert_eq!(withdrawn(name), granted[0]);
+            assert_eq!(withdrawn(other), Err(Reason::PrimaryMayNotSign));
+        }
+    }
+}
+
 /// A certificate of `primary`, bound by a direct-key signature to certify
 /// and sign, with a user ID for each of `user_ids`, the first certified by
 /// the primary key, and `foreign` placed after it: certifications by another

@@ -25,7 +25,6 @@
 //! version 4 revocation whose prefix differs and exports it as it is, and on
 //! import places a misplaced subkey revocation back after its subkey.
 
-use alloc::vec;
 use alloc::vec::Vec;
 
 use super::Policy;
@@ -54,6 +53,10 @@ const MAXIMUM_CHECKED_SUBKEY: usize = 4096;
 /// A signature and whether irongall honors it as a certificate's statement.
 pub(super) type Statement<'a> = (&'a Signature, bool);
 
+/// A statement over a part of a certificate, and the part's index among those
+/// of its kind.
+pub(super) type Placed<'a> = (usize, Statement<'a>);
+
 /// A part of a certificate a statement may be over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -69,16 +72,19 @@ enum Part {
 /// over.
 #[derive(Debug)]
 pub(super) struct Statements<'a> {
-    /// Over the primary key alone: direct-key signatures, key revocations,
-    /// and certification revocations that withdraw a direct-key signature.
-    pub(super) key: Vec<Statement<'a>>,
-    /// Over each user ID, in the certificate's order: certifications, and
-    /// certification revocations that withdraw one.
-    pub(super) user_ids: Vec<Vec<Statement<'a>>>,
-    /// Over each subkey, in the certificate's order: bindings and
-    /// revocations. None for a subkey too long for a signature to be checked
-    /// over it: see [`is_checked_over`].
-    pub(super) subkeys: Vec<Vec<Statement<'a>>>,
+    /// Over the primary key alone, at the index 0: direct-key signatures, key
+    /// revocations, and certification revocations that withdraw a direct-key
+    /// signature.
+    pub(super) key: Vec<Placed<'a>>,
+    /// Over user IDs, each with the user ID's index, in the certificate's
+    /// order: certifications, and certification revocations that withdraw
+    /// one. One list for every user ID, since a user ID needs no statement,
+    /// and may be shorter than a list of its own would take.
+    user_ids: Vec<Placed<'a>>,
+    /// Over subkeys, as over user IDs: bindings and revocations. None is over
+    /// a subkey too long for a signature to be checked over it: see
+    /// [`is_checked_over`].
+    subkeys: Vec<Placed<'a>>,
     /// The index of each subkey the policy accepts, in order.
     accepted: Vec<usize>,
     /// Whether searching for the parts the certificate's signatures are over
@@ -136,8 +142,8 @@ impl<'a> Statements<'a> {
     ) -> Statements<'a> {
         let mut statements = Statements {
             key: Vec::new(),
-            user_ids: vec![Vec::new(); certificate.user_ids().len()],
-            subkeys: vec![Vec::new(); certificate.subkeys().len()],
+            user_ids: Vec::new(),
+            subkeys: Vec::new(),
             accepted: Vec::new(),
             unbounded: false,
         };
@@ -164,7 +170,7 @@ impl<'a> Statements<'a> {
         );
         for statement in held(honored, unhonored) {
             match checks.made_by_equation(statement.0, Over::Key) {
-                Ok(prefix) => statements.key.push(placed(statement, prefix)),
+                Ok(prefix) => statements.push(Part::Key, placed(statement, prefix)),
                 Err(_)
                     if statement.0.signature_type() == SignatureType::CERTIFICATION_REVOCATION =>
                 {
@@ -184,7 +190,7 @@ impl<'a> Statements<'a> {
                 } else if let Some(Ok(prefix)) =
                     withdraws.then(|| checks.made_by_equation(signature, Over::Key))
                 {
-                    statements.key.push(placed(statement, prefix));
+                    statements.push(Part::Key, placed(statement, prefix));
                 } else {
                     displaced.push((statement, Some(Part::UserId(index))));
                 }
@@ -214,7 +220,28 @@ impl<'a> Statements<'a> {
             .attribute(checks, &mut statements, displaced)
             .is_none();
         statements.accepted = accepted;
+        // What a part is stated to be does not depend on the order of the
+        // statements over it.
         statements
+            .user_ids
+            .sort_unstable_by_key(|&(index, _)| index);
+        statements.subkeys.sort_unstable_by_key(|&(index, _)| index);
+        statements
+    }
+
+    /// The statements over each user ID that there are any over, with the
+    /// user ID's index, in the certificate's order.
+    pub(super) fn over_user_ids(&self) -> impl Iterator<Item = (usize, &[Placed<'a>])> {
+        self.user_ids
+            .chunk_by(|(index, _), (other, _)| index == other)
+            .filter_map(|over| over.first().map(|&(index, _)| (index, over)))
+    }
+
+    /// The statements over the subkey at `index`.
+    pub(super) fn over_subkey(&self, index: usize) -> &[Placed<'a>] {
+        let start = self.subkeys.partition_point(|&(over, _)| over < index);
+        let end = self.subkeys.partition_point(|&(over, _)| over <= index);
+        self.subkeys.get(start..end).unwrap_or_default()
     }
 
     /// Whether the policy accepts the subkey at `index`.
@@ -224,13 +251,10 @@ impl<'a> Statements<'a> {
 
     /// Records `statement` as over `part`.
     fn push(&mut self, part: Part, statement: Statement<'a>) {
-        let statements = match part {
-            Part::Key => Some(&mut self.key),
-            Part::UserId(index) => self.user_ids.get_mut(index),
-            Part::Subkey(index) => self.subkeys.get_mut(index),
-        };
-        if let Some(statements) = statements {
-            statements.push(statement);
+        match part {
+            Part::Key => self.key.push((0, statement)),
+            Part::UserId(index) => self.user_ids.push((index, statement)),
+            Part::Subkey(index) => self.subkeys.push((index, statement)),
         }
     }
 }

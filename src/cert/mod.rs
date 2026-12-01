@@ -406,6 +406,8 @@ impl FusedIterator for Certificates<'_> {}
 /// assembled as one certificate's packets are.
 pub(crate) fn combine(certificates: impl IntoIterator<Item = Certificate>) -> Box<[Certificate]> {
     let mut certificates: Vec<Certificate> = certificates.into_iter().collect();
+    // What gathering them left unused is not held while they are merged.
+    certificates.shrink_to_fit();
     merge_repeats(
         &mut certificates,
         |certificate, other| key_order(&certificate.primary, &other.primary),
@@ -571,6 +573,9 @@ impl Parts {
             unplaced,
             skipped,
         } = self;
+        // Nor is what reading left unused, as in `combine`.
+        user_ids.shrink_to_fit();
+        subkeys.shrink_to_fit();
         merge_repeats(
             &mut user_ids,
             |(value, _), (other, _)| value.cmp(other),

@@ -1,20 +1,26 @@
-//! Holds what reading input allocates to the factors SECURITY.md states, on
+//! Holds what reading input allocates to the bounds SECURITY.md states, on
 //! a 64-bit target: a document is held in at most [`DOCUMENT`] times its
 //! size, and a keyring in at most [`KEYRING`] times its size once it is a
-//! `Keyring`, and [`KEYRING_WHILE_COMBINED`] times while its certificates
-//! are combined into one. Judging a certificate read, as
-//! `Keyring::verify` does with the certificate of a key that made a
-//! signature, allocates at most [`JUDGEMENT`] times the certificate's size
-//! besides.
+//! `Keyring`, and [`KEYRING_WHILE_COMBINED`] times, and
+//! [`KEYRING_ALLOWANCE`] octets, while its certificates are combined into
+//! one. Judging a certificate read, as `Keyring::verify` does with the
+//! certificate of a key that made a signature, allocates at most
+//! [`JUDGEMENT`] times the certificate's size, and [`JUDGEMENT_ALLOWANCE`]
+//! octets, besides. What a bound allows beside a multiple of the input's
+//! size does not grow with it: the room a list begins with, what is hashed
+//! under each hash algorithm, and the arithmetic of a key.
 //!
 //! Each case packs its input with the smallest of one thing a document or a
 //! keyring can hold many of: signatures, subpackets, embedded signatures,
 //! armor headers, certificates, user IDs, subkeys, and the signatures over
-//! each part of a certificate. Each runs at a power of two and one past it,
-//! since a list that grows by doubling holds the most room it does not use
-//! just past one. What is counted is the octets requested of the allocator
-//! (see [`Counting`]), and each case checks that the input read as it was
-//! made to, so that a case cannot pass by reading nothing.
+//! each part of a certificate. Each runs at the counts in [`COUNTS`], few and
+//! many: powers of two, where a list that grows by doubling holds no room it
+//! does not use, and one past each, where it holds the most. GnuPG's
+//! certificates are read and judged too, and the documents it signed read,
+//! as inputs of the size and kind most are. What is counted is the octets
+//! requested of the allocator (see [`Counting`]), and each case checks that
+//! the input read as it was made to, so that a case cannot pass by reading
+//! nothing.
 
 use std::process::ExitCode;
 
@@ -39,13 +45,22 @@ const KEYRING: usize = 22;
 /// doubling, before it is held at its length.
 const KEYRING_WHILE_COMBINED: usize = 44;
 
+/// What a keyring is held in while its certificates are combined, beside the
+/// multiple of its size, in octets.
+const KEYRING_ALLOWANCE: usize = 1024;
+
 /// The most judging a certificate allocates, while it judges and once it
 /// has, as a multiple of the certificate's size.
-const JUDGEMENT: usize = 6;
+const JUDGEMENT: usize = 4;
 
-/// The power of two each case packs its input with that many of, or one
-/// more.
-const COUNT: usize = 1 << 15;
+/// What judging a certificate allocates beside the multiple of its size, in
+/// octets.
+const JUDGEMENT_ALLOWANCE: usize = 8 * 1024;
+
+/// How many of what each case packs its input with.
+const COUNTS: &[usize] = &[
+    1, 2, 3, 4, 5, 8, 9, 16, 17, 64, 65, 256, 257, 32768, 32769, 65536, 65537,
+];
 
 /// What a case reads, or judges.
 #[derive(Clone, Copy)]
@@ -56,148 +71,325 @@ enum Kind {
 }
 
 impl Kind {
-    /// The most held once read, and while being read, as multiples of the
-    /// input's size.
-    fn bounds(self) -> (usize, usize) {
+    /// The most held once an input of `length` octets is read, or judged,
+    /// and while it is.
+    fn bounds(self, length: usize) -> (usize, usize) {
         match self {
-            Kind::Document => (DOCUMENT, DOCUMENT),
-            Kind::Keyring => (KEYRING, KEYRING_WHILE_COMBINED),
-            Kind::Judgement => (JUDGEMENT, JUDGEMENT),
+            Kind::Document => (DOCUMENT * length, DOCUMENT * length),
+            Kind::Keyring => (
+                KEYRING * length,
+                KEYRING_WHILE_COMBINED * length + KEYRING_ALLOWANCE,
+            ),
+            Kind::Judgement => {
+                let bound = JUDGEMENT * length + JUDGEMENT_ALLOWANCE;
+                (bound, bound)
+            }
         }
     }
 }
 
-/// A case: what it packs its input with, what reads it, and the case
-/// itself, which makes the input of `count` items, reads it, checks what it
-/// read, and returns the input's length and what reading it allocated.
-type Case = (&'static str, Kind, fn(usize) -> (usize, Measured));
+/// A case: what it packs its input with, what reads it, the most it can be
+/// packed with, and the case itself, which makes the input of `count` items,
+/// reads it, checks what it read, and returns the input's length and what
+/// reading it allocated.
+struct Case {
+    name: &'static str,
+    kind: Kind,
+    most: usize,
+    run: fn(usize) -> (usize, Measured),
+}
+
+/// A case that can be packed with any number of items.
+const fn case(name: &'static str, kind: Kind, run: fn(usize) -> (usize, Measured)) -> Case {
+    limited(name, kind, usize::MAX, run)
+}
+
+/// A case that can be packed with at most `most` items.
+const fn limited(
+    name: &'static str,
+    kind: Kind,
+    most: usize,
+    run: fn(usize) -> (usize, Measured),
+) -> Case {
+    Case {
+        name,
+        kind,
+        most,
+        run,
+    }
+}
 
 const CASES: &[Case] = &[
-    (
+    case(
         "one signature, its unhashed area the smallest subpackets",
         Kind::Document,
         subpackets,
     ),
-    (
+    case(
         "the smallest signatures",
         Kind::Document,
         smallest_signatures,
     ),
-    (
+    case(
         "signatures each embedding the smallest signature",
         Kind::Document,
         each_embedding_one,
     ),
-    (
+    case(
         "one signature, its unhashed area the smallest embedded signatures",
         Kind::Document,
         embedded_signatures,
     ),
-    ("armor headers of no value", Kind::Document, armor_headers),
-    (
+    case("armor headers of no value", Kind::Document, armor_headers),
+    case(
         "a cleartext message's lines of one character",
         Kind::Document,
         cleartext_lines,
     ),
-    (
+    case(
         "Signature packets that do not read",
         Kind::Document,
         unread_signatures,
     ),
-    ("the smallest certificates", Kind::Keyring, certificates),
-    (
+    case("the smallest certificates", Kind::Keyring, certificates),
+    case(
         "certificates each with an empty user ID",
         Kind::Keyring,
         certificates_with_user_ids,
     ),
-    (
+    case(
         "certificates each with the smallest subkey",
         Kind::Keyring,
         certificates_with_subkeys,
     ),
-    (
+    case(
+        "certificates each with the smallest direct-key signature",
+        Kind::Keyring,
+        certificates_with_signatures,
+    ),
+    case(
+        "certificates each with the smallest of each of their parts",
+        Kind::Keyring,
+        certificates_with_each_part,
+    ),
+    case(
+        "copies of the smallest certificate",
+        Kind::Keyring,
+        bare_copies,
+    ),
+    case(
+        "copies of one certificate, each with one empty user ID",
+        Kind::Keyring,
+        copies_with_one_user_id,
+    ),
+    case(
+        "copies of one certificate, each with one smallest subkey",
+        Kind::Keyring,
+        copies_with_one_subkey,
+    ),
+    case(
+        "copies of one certificate, each with the smallest direct-key signature",
+        Kind::Keyring,
+        copies_with_signatures,
+    ),
+    case(
         "copies of one certificate, each with a user ID of its own",
         Kind::Keyring,
         copies,
     ),
-    ("one certificate's smallest subkeys", Kind::Keyring, subkeys),
-    ("one certificate's user IDs", Kind::Keyring, user_ids),
-    (
+    case("one certificate's smallest subkeys", Kind::Keyring, subkeys),
+    case(
+        "one certificate's smallest subkey, repeated",
+        Kind::Keyring,
+        repeated_subkey,
+    ),
+    case(
+        "one certificate's subkeys, each with the smallest binding",
+        Kind::Keyring,
+        bound_subkeys,
+    ),
+    case("one certificate's user IDs", Kind::Keyring, user_ids),
+    limited(
+        "one certificate's user IDs of one octet",
+        Kind::Keyring,
+        1 << 8,
+        user_ids_of_one_octet,
+    ),
+    limited(
+        "one certificate's user IDs of two octets",
+        Kind::Keyring,
+        1 << 16,
+        user_ids_of_two_octets,
+    ),
+    case(
+        "one certificate's empty user ID, repeated",
+        Kind::Keyring,
+        repeated_user_id,
+    ),
+    case(
+        "one certificate's user IDs, each with the smallest certification",
+        Kind::Keyring,
+        certified_user_ids,
+    ),
+    case(
         "the smallest direct-key signatures",
         Kind::Keyring,
         direct_key_signatures,
     ),
-    (
+    case(
         "the smallest certifications of one user ID",
         Kind::Keyring,
         certifications,
     ),
-    (
+    case(
         "the smallest certifications, after a user attribute",
         Kind::Keyring,
         unplaced_certifications,
     ),
-    (
+    case(
         "a certificate's Signature packets that do not read",
         Kind::Keyring,
         unread_certificate_signatures,
     ),
-    (
+    case(
         "one certificate's user IDs, judged",
         Kind::Judgement,
         judged_user_ids,
     ),
-    (
+    limited(
+        "one certificate's user IDs of one octet, judged",
+        Kind::Judgement,
+        1 << 8,
+        judged_user_ids_of_one_octet,
+    ),
+    limited(
+        "one certificate's user IDs of two octets, judged",
+        Kind::Judgement,
+        1 << 16,
+        judged_user_ids_of_two_octets,
+    ),
+    case(
         "one certificate's smallest subkeys, judged",
         Kind::Judgement,
         judged_subkeys,
     ),
-    (
+    case(
+        "one certificate's smallest subkeys of version 4, judged",
+        Kind::Judgement,
+        judged_version_4_subkeys,
+    ),
+    case(
         "one certificate's smallest subkeys it may verify with, judged",
         Kind::Judgement,
         judged_verifiable_subkeys,
     ),
-    (
+    case(
         "the smallest certifications of one user ID, judged",
         Kind::Judgement,
         judged_certifications,
     ),
-    (
+    // Each is checked by its equation, which takes a while unoptimized.
+    limited(
+        "the smallest certifications by a key of the primary's kind, judged",
+        Kind::Judgement,
+        257,
+        judged_candidate_certifications,
+    ),
+    case(
         "the smallest certifications, after a user attribute, judged",
         Kind::Judgement,
         judged_unplaced_certifications,
     ),
+    limited(
+        "statements under every hash algorithm and the widest RSA keys, judged",
+        Kind::Judgement,
+        9,
+        judged_under_every_hash,
+    ),
 ];
+
+/// GnuPG's certificates, judged, and the documents it signed, read.
+const CERTIFICATES: &[&str] = &[
+    "textmode",
+    "expired",
+    "ed25519",
+    "ed25519-signing",
+    "rsa",
+    "documents",
+    "lifecycle",
+    "extended",
+    "revoked-sha1",
+    "short-hash",
+];
+const DOCUMENTS: &[&str] = &["binary.sig", "text.sig", "detached.asc"];
+
+/// The path of a vector GnuPG made.
+fn vector(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/../tests/vectors/gnupg/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
 
 fn main() -> ExitCode {
     let mut failed = false;
     println!(
-        "{:<76} {:>8} {:>6} {:>6}",
-        "input packed with", "octets", "held", "peak"
+        "{:<84} {:>8} {:>8} {:>8} {:>6} {:>6}",
+        "input", "octets", "held", "peak", "held", "peak"
     );
-    for &(name, kind, case) in CASES {
-        let (held_bound, peak_bound) = kind.bounds();
-        for count in [COUNT, COUNT + 1] {
-            let (length, measured) = case(count);
-            let factor = |octets: usize| octets as f64 / length as f64;
-            let within =
-                measured.held <= held_bound * length && measured.peak <= peak_bound * length;
-            println!(
-                "{:<76} {:>8} {:>6.1} {:>6.1}{}",
-                format!("{name} ({count})"),
+    let mut report = |name: &str, kind: Kind, length: usize, measured: Measured| {
+        let (held_bound, peak_bound) = kind.bounds(length);
+        let within = measured.held <= held_bound && measured.peak <= peak_bound;
+        let factor = |octets: usize| octets as f64 / length as f64;
+        println!(
+            "{:<84} {:>8} {:>8} {:>8} {:>6.1} {:>6.1}{}",
+            name,
+            length,
+            measured.held,
+            measured.peak,
+            factor(measured.held),
+            factor(measured.peak),
+            if within { "" } else { "  over" },
+        );
+        failed |= !within;
+    };
+    for case in CASES {
+        for &count in COUNTS.iter().filter(|&&count| count <= case.most) {
+            let (length, measured) = (case.run)(count);
+            report(
+                &format!("{} ({count})", case.name),
+                case.kind,
                 length,
-                factor(measured.held),
-                factor(measured.peak),
-                if within { "" } else { "  over" },
+                measured,
             );
-            failed |= !within;
         }
+    }
+    for name in CERTIFICATES {
+        let input = vector(&format!("{name}.pgp"));
+        let (certificate, measured) = read_certificate(&input);
+        report(&format!("{name}.pgp"), Kind::Keyring, input.len(), measured);
+        // Long after each was made, so that each governs as it may.
+        let now = 1_772_323_200;
+        let (_, measured) = ALLOCATOR.measure(|| Authority::new(&certificate, &Policy::new(), now));
+        report(
+            &format!("{name}.pgp, judged"),
+            Kind::Judgement,
+            input.len(),
+            measured,
+        );
+    }
+    for name in DOCUMENTS {
+        let input = vector(name);
+        let (_, measured) = read_document(&input);
+        report(name, Kind::Document, input.len(), measured);
     }
     if failed {
         eprintln!(
             "reading or judging held more than SECURITY.md states: a document {DOCUMENT} times \
-             its size, a keyring {KEYRING} times, and {KEYRING_WHILE_COMBINED} while it is \
-             combined, and judging a certificate {JUDGEMENT} times"
+             its size, a keyring {KEYRING} times, and {KEYRING_WHILE_COMBINED} times and \
+             {KEYRING_ALLOWANCE} octets while it is combined, and judging a certificate \
+             {JUDGEMENT} times and {JUDGEMENT_ALLOWANCE} octets"
         );
         return ExitCode::FAILURE;
     }
@@ -436,6 +628,93 @@ fn certificates_with_subkeys(count: usize) -> (usize, Measured) {
     (input.len(), measured)
 }
 
+fn certificates_with_signatures(count: usize) -> (usize, Measured) {
+    let signature = packet(2, &smallest_signature(0x1F));
+    let input: Vec<u8> = (0..count)
+        .flat_map(|index| [key(6, u32::try_from(index).unwrap()), signature.clone()].concat())
+        .collect();
+    let (keyring, measured) = read_keyring(&input);
+    assert_eq!(keyring.certificates().len(), count);
+    assert!(
+        keyring
+            .certificates()
+            .iter()
+            .all(|certificate| certificate.primary_signatures().len() == 1)
+    );
+    (input.len(), measured)
+}
+
+/// Certificates each with one direct-key signature, user ID, subkey,
+/// signature over each, certification after a user attribute, and Signature
+/// packet that does not read, so that every list of a certificate's begins.
+fn certificates_with_each_part(count: usize) -> (usize, Measured) {
+    let input: Vec<u8> = (0..count)
+        .flat_map(|index| {
+            [
+                key(6, u32::try_from(index).unwrap()),
+                packet(2, &smallest_signature(0x1F)),
+                packet(13, &[]),
+                packet(2, &smallest_signature(0x10)),
+                packet(2, &[]),
+                key(14, 0),
+                packet(2, &smallest_signature(0x18)),
+                packet(17, &[]),
+                packet(2, &smallest_signature(0x10)),
+            ]
+            .concat()
+        })
+        .collect();
+    let (keyring, measured) = read_keyring(&input);
+    assert_eq!(keyring.certificates().len(), count);
+    for certificate in keyring.certificates() {
+        assert_eq!(
+            [
+                certificate.primary_signatures().len(),
+                certificate.user_ids().len(),
+                certificate.subkeys().len(),
+                certificate.skipped().len(),
+            ],
+            [1; 4]
+        );
+    }
+    (input.len(), measured)
+}
+
+fn bare_copies(count: usize) -> (usize, Measured) {
+    let input = key(6, PRIMARY_CREATED).repeat(count);
+    let (certificate, measured) = read_certificate(&input);
+    assert!(certificate.user_ids().is_empty());
+    (input.len(), measured)
+}
+
+fn copies_with_one_user_id(count: usize) -> (usize, Measured) {
+    let input = [key(6, PRIMARY_CREATED), packet(13, &[])]
+        .concat()
+        .repeat(count);
+    let (certificate, measured) = read_certificate(&input);
+    assert_eq!(certificate.user_ids().len(), 1);
+    (input.len(), measured)
+}
+
+fn copies_with_one_subkey(count: usize) -> (usize, Measured) {
+    let input = [key(6, PRIMARY_CREATED), key(14, 0)].concat().repeat(count);
+    let (certificate, measured) = read_certificate(&input);
+    assert_eq!(certificate.subkeys().len(), 1);
+    (input.len(), measured)
+}
+
+fn copies_with_signatures(count: usize) -> (usize, Measured) {
+    let input = [
+        key(6, PRIMARY_CREATED),
+        packet(2, &smallest_signature(0x1F)),
+    ]
+    .concat()
+    .repeat(count);
+    let (certificate, measured) = read_certificate(&input);
+    assert_eq!(certificate.primary_signatures().len(), count);
+    (input.len(), measured)
+}
+
 fn copies(count: usize) -> (usize, Measured) {
     let input: Vec<u8> = (0..count)
         .flat_map(|index| [key(6, PRIMARY_CREATED), user_id(index)].concat())
@@ -452,6 +731,79 @@ fn subkeys(count: usize) -> (usize, Measured) {
     }
     let (certificate, measured) = read_certificate(&input);
     assert_eq!(certificate.subkeys().len(), count);
+    (input.len(), measured)
+}
+
+fn repeated_subkey(count: usize) -> (usize, Measured) {
+    let mut input = key(6, PRIMARY_CREATED);
+    input.extend(key(14, 0).repeat(count));
+    let (certificate, measured) = read_certificate(&input);
+    assert_eq!(certificate.subkeys().len(), 1);
+    (input.len(), measured)
+}
+
+fn bound_subkeys(count: usize) -> (usize, Measured) {
+    let mut input = key(6, PRIMARY_CREATED);
+    for index in 0..count {
+        input.extend(key(14, u32::try_from(index).unwrap()));
+        input.extend(packet(2, &smallest_signature(0x18)));
+    }
+    let (certificate, measured) = read_certificate(&input);
+    assert!(
+        certificate
+            .subkeys()
+            .iter()
+            .all(|subkey| subkey.signatures().len() == 1)
+    );
+    assert_eq!(certificate.subkeys().len(), count);
+    (input.len(), measured)
+}
+
+/// User IDs whose bodies are the low `octets` octets of their index, distinct
+/// for as many as those number.
+fn short_user_ids(count: usize, octets: usize) -> Vec<u8> {
+    (0..count)
+        .flat_map(|index| packet(13, &index.to_be_bytes()[size_of::<usize>() - octets..]))
+        .collect()
+}
+
+fn user_ids_of_one_octet(count: usize) -> (usize, Measured) {
+    read_short_user_ids(count, 1)
+}
+
+fn user_ids_of_two_octets(count: usize) -> (usize, Measured) {
+    read_short_user_ids(count, 2)
+}
+
+fn read_short_user_ids(count: usize, octets: usize) -> (usize, Measured) {
+    let input = [key(6, PRIMARY_CREATED), short_user_ids(count, octets)].concat();
+    let (certificate, measured) = read_certificate(&input);
+    assert_eq!(certificate.user_ids().len(), count);
+    (input.len(), measured)
+}
+
+fn repeated_user_id(count: usize) -> (usize, Measured) {
+    let mut input = key(6, PRIMARY_CREATED);
+    input.extend(packet(13, &[]).repeat(count));
+    let (certificate, measured) = read_certificate(&input);
+    assert_eq!(certificate.user_ids().len(), 1);
+    (input.len(), measured)
+}
+
+fn certified_user_ids(count: usize) -> (usize, Measured) {
+    let mut input = key(6, PRIMARY_CREATED);
+    for index in 0..count {
+        input.extend(user_id(index));
+        input.extend(packet(2, &smallest_signature(0x10)));
+    }
+    let (certificate, measured) = read_certificate(&input);
+    assert_eq!(certificate.user_ids().len(), count);
+    assert!(
+        certificate
+            .user_ids()
+            .iter()
+            .all(|user_id| user_id.signatures().len() == 1)
+    );
     (input.len(), measured)
 }
 
@@ -537,6 +889,93 @@ fn judged_user_ids(count: usize) -> (usize, Measured) {
     for index in 0..count {
         input.extend(user_id(index));
     }
+    (input.len(), judge(&input))
+}
+
+fn judged_user_ids_of_one_octet(count: usize) -> (usize, Measured) {
+    judge_short_user_ids(count, 1)
+}
+
+fn judged_user_ids_of_two_octets(count: usize) -> (usize, Measured) {
+    judge_short_user_ids(count, 2)
+}
+
+fn judge_short_user_ids(count: usize, octets: usize) -> (usize, Measured) {
+    let input = [
+        ed25519_key(6, PRIMARY_CREATED),
+        short_user_ids(count, octets),
+    ]
+    .concat();
+    (input.len(), judge(&input))
+}
+
+/// The public key of [`ed25519_key`], as EdDSALegacy in version 4.
+fn ed25519_legacy_key(tag: u8, created: u32) -> Vec<u8> {
+    let version_6 = ed25519_key(tag, created);
+    let mut body = vec![4];
+    body.extend_from_slice(&created.to_be_bytes());
+    body.extend_from_slice(&[
+        22, 9, 0x2B, 0x06, 0x01, 0x04, 0x01, 0xDA, 0x47, 0x0F, 0x01, 0x01, 0x07, 0x40,
+    ]);
+    body.extend_from_slice(&version_6[version_6.len() - 32..]);
+    packet(tag, &body)
+}
+
+/// The smallest subkeys there are: of version 4, and an algorithm irongall
+/// does not read, whose material is of no length.
+fn judged_version_4_subkeys(count: usize) -> (usize, Measured) {
+    let mut input = ed25519_legacy_key(6, PRIMARY_CREATED);
+    for index in 0..count {
+        input.extend(key(14, u32::try_from(index).unwrap()));
+    }
+    (input.len(), judge(&input))
+}
+
+/// The smallest certifications the primary key may have made, as its
+/// algorithm's are read: each is tried over the user ID it is placed with,
+/// and then searched for over the others.
+fn judged_candidate_certifications(count: usize) -> (usize, Measured) {
+    let mut certification = smallest_signature(0x10);
+    certification[2] = 22;
+    let certification = packet(2, &[&certification[..], &[0; 4]].concat());
+    let mut input = ed25519_legacy_key(6, PRIMARY_CREATED);
+    input.extend(packet(13, b"a"));
+    input.extend(certification.repeat(count));
+    (input.len(), judge(&input))
+}
+
+/// An RSA key of version 4 and 8192 bits, the widest irongall verifies with.
+/// Nothing it made is here: any odd modulus serves.
+fn widest_rsa_key(tag: u8, created: u32) -> Vec<u8> {
+    let mut body = vec![4];
+    body.extend_from_slice(&created.to_be_bytes());
+    body.extend_from_slice(&[1, 0x20, 0x00]);
+    body.extend_from_slice(&[0xFF; 1024]);
+    body.extend_from_slice(&[0, 17, 1, 0, 1]);
+    packet(tag, &body)
+}
+
+/// Statements, `count` of them, under each hash algorithm in turn, over a
+/// user ID and a subkey of a certificate whose keys are the widest irongall
+/// verifies with: what judging holds for each hash algorithm and for a key's
+/// arithmetic, whatever the certificate's size. Each is the smallest the
+/// primary key may have made, its integer zero.
+fn judged_under_every_hash(count: usize) -> (usize, Measured) {
+    let statements = |signature_type: u8| -> Vec<u8> {
+        (0..count)
+            .flat_map(|index| {
+                let mut statement = smallest_signature(signature_type);
+                statement[2] = 1;
+                statement[3] = [2, 8, 9, 10, 11, 12, 14][index % 7];
+                packet(2, &[&statement[..], &[0, 0]].concat())
+            })
+            .collect()
+    };
+    let mut input = widest_rsa_key(6, PRIMARY_CREATED);
+    input.extend(packet(13, b"a"));
+    input.extend(statements(0x10));
+    input.extend(widest_rsa_key(14, PRIMARY_CREATED));
+    input.extend(statements(0x18));
     (input.len(), judge(&input))
 }
 

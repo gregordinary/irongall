@@ -89,16 +89,18 @@ request.
 
 ## Memory
 
-`memory/` holds what reading input, and judging a certificate read,
-allocate to the factors SECURITY.md states. It reads input packed with the
-smallest of each thing a document or a keyring can hold many of, such as
-signatures, subpackets, armor headers, certificates, user IDs, and
-subkeys, and judges certificates packed so, under an allocator that counts
-the octets requested of it, and fails if what reading or judging held, or
-the most it held at once, is more times the input's size than SECURITY.md
-states. Each case
-runs at a power of two and one past it, where a list that grows by doubling
-holds the most room it does not use.
+`memory/` holds what reading input, and judging a certificate read, allocate
+to the factors SECURITY.md states. It reads input packed with the smallest
+of each thing a document or a keyring can hold many of, such as signatures,
+subpackets, armor headers, certificates, user IDs, and subkeys, and judges
+certificates packed so, under an allocator that counts the octets requested
+of it, and fails if what reading or judging held, or the most it held at
+once, is more than SECURITY.md states: a multiple of the input's size, and
+for some bounds a number of octets that does not grow with it. Each case
+runs at few and at many, at powers of two and one past each, where a list
+that grows by doubling holds the most room it does not use, and the GnuPG
+vectors are read and judged beside them, since a bound that holds only for
+large input is no bound.
 
 The harness is a workspace of its own, since the counting allocator takes
 the `unsafe` the library forbids. CI runs it under the pinned toolchain, as
@@ -162,26 +164,29 @@ and a case in `divergences.rs` that produces it.
   remaining before anything is allocated for it. Parsing is linear in its
   input, but for the sort that finds a certificate's repeated user IDs and
   subkeys and a keyring's repeated certificates, and never recurses on its
-  structure. Judging is linear too: a
-  subject hashed for each signature over it, such as a user ID, a subkey,
-  or a version 6 primary key, is bounded in size before any of those
-  signatures is verified, or hashed once for all of them, and work that
-  would otherwise multiply two parts of the input, such as
-  trying each of a certificate's signatures over each of its parts, is
-  bounded by the size of the input and refuses once the bound is reached,
-  rather than pass over what it did not reach. The unit tests count the
-  octets hashed and the public-key operations performed
-  (`test_support::work`), so a bound is held by a test rather than a
-  timing. Memory is linear in the input as well, and SECURITY.md states
-  how many times its size a document and a keyring are held in, and how
-  many times a certificate's size judging it allocates. What can
-  be read again from octets already held, such as a signature's subpackets
-  or a key's material, is read from them on demand rather than held apart.
-  A list whose members the input frames before they are read, such as a
-  document's signatures or a signature's embedded signatures, is counted
-  before anything is allocated for it; one gathered while reading, such as
-  a certificate's user IDs, is held at its length once complete. The memory
-  harness holds the factors SECURITY.md states (see [Memory](#memory)).
+  structure. Judging is linear too, but for the sorts that bring together
+  the statements over each part of a certificate and look up what a
+  signature names: a subject hashed for each signature over it, such as a
+  user ID, a subkey, or a version 6 primary key, is bounded in size before
+  any of those signatures is verified, or hashed once for all of them, and
+  work that would otherwise multiply two parts of the input, such as trying
+  each of a certificate's signatures over each of its parts, is bounded by
+  the size of the input and refuses once the bound is reached, rather than
+  pass over what it did not reach. What judging a document's signature takes
+  from the signature itself is read once, whichever keys and certificates it
+  is judged by. The unit tests count the octets hashed, the public-key
+  operations performed, the keys prepared for them, and the subpackets read
+  (`test_support::work`), so a bound is held by a test rather than a timing.
+  Memory is linear in the input as well, and SECURITY.md states how many
+  times its size a document and a keyring are held in, and how many times a
+  certificate's size judging it allocates. What can be read again from
+  octets already held, such as a signature's subpackets or a key's material,
+  is read from them on demand rather than held apart. A list whose members
+  the input frames before they are read, such as a document's signatures or
+  a signature's embedded signatures, is counted before anything is allocated
+  for it; one gathered while reading, such as a certificate's user IDs, is
+  held at its length once complete. The memory harness holds the factors
+  SECURITY.md states (see [Memory](#memory)).
 - **No constant-time code, and no claim of it.** Everything a verification
   computes over is public: the key, the signature, and the signed data. That
   is what makes hand-written cryptography reasonable here, and it leaves

@@ -5308,7 +5308,55 @@ fn restricted(primary: &Key, subkey: &Key) -> Vec<Vec<Vec<u8>>> {
     let expiring_back =
         |signing: forge::Signing<'_>| signing.key_flags(SIGN).over_subkey(&primary, &subkey);
     let newer_binding = || primary.sign(SignatureType::SUBKEY_BINDING, later);
+    let certifying = |created: u32, flags: u8| {
+        primary
+            .sign(SignatureType::POSITIVE_CERTIFICATION, created)
+            .key_flags(flags)
+    };
+    let over_user_id = |signing: forge::Signing<'_>| signing.over_user_id(&primary, USER_ID);
+    let withdrawing = || primary.sign(SignatureType::CERTIFICATION_REVOCATION, later);
+    // `extra` over the user ID, after its certification.
+    let over_name = |extra: &[Vec<u8>]| {
+        let mut packets = base(&[]);
+        packets.splice(4..4, extra.iter().cloned());
+        packets
+    };
+    let naming = |signature: &[u8]| {
+        let target = target(&primary, Some(USER_ID), signature);
+        over_user_id(withdrawing().hashed(SubpacketType::SIGNATURE_TARGET, &target))
+    };
+    let older = certification(&primary, CREATED, Some(CERTIFY | SIGN), None);
+    let denying = over_user_id(certifying(CREATED + 1, CERTIFY));
+    let local = |signing: forge::Signing<'_>| {
+        over_user_id(signing.hashed(SubpacketType::EXPORTABLE_CERTIFICATION, &[0]))
+    };
     vec![
+        // A newer certification that is not exportable, and one that says it
+        // has expired besides.
+        over_name(&[local(certifying(later, CERTIFY | SIGN))]),
+        over_name(&[local(certifying(later, CERTIFY | SIGN).expiration(DAY))]),
+        // One that denies signing, though it is revoked, since it is not
+        // revocable, or since what revokes it names another or none there.
+        over_name(&[
+            over_user_id(certifying(CREATED + 1, CERTIFY).hashed(SubpacketType::REVOCABLE, &[0])),
+            over_user_id(withdrawing()),
+        ]),
+        over_name(&[denying.clone(), naming(&older)]),
+        over_name(&[
+            denying.clone(),
+            naming(&certification_of(
+                &primary,
+                USER_ID,
+                CREATED + 2,
+                None,
+                None,
+            )),
+        ]),
+        // And one that governs again, since a newer one has expired.
+        over_name(&[
+            denying,
+            over_user_id(certifying(later, CERTIFY | SIGN).expiration(DAY)),
+        ]),
         base(&[primary
             .sign(SignatureType::SUBKEY_REVOCATION, later)
             .over_subkey(&primary, &subkey)]),
@@ -5481,7 +5529,7 @@ fn what_no_signature_covers_widens_nothing() {
             }
         }
     }
-    assert_eq!(tried, 2625);
+    assert_eq!(tried, 4712);
 }
 
 #[test]

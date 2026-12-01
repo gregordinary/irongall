@@ -57,6 +57,11 @@ fn check(signatures: &[Signature], types: &[SignatureType], document: &[u8], cut
         }
         for key in KEYS.iter() {
             let whole = signature.verify(key, Subject::Document(document));
+            assert!(
+                whole.is_err()
+                    || signature.signature_type() == SignatureType::BINARY
+                    || std::str::from_utf8(document).is_ok()
+            );
             if let Some(hash) = &hash {
                 assert_eq!(hash.verify(key), whole);
             }
@@ -67,6 +72,7 @@ fn check(signatures: &[Signature], types: &[SignatureType], document: &[u8], cut
 fuzz_target!(|input: &[u8]| {
     let cut = input.len() / 3;
     if let Ok(message) = document::cleartext(input) {
+        assert!(!message.signatures().is_empty() || !message.skipped().is_empty());
         // The text is lines joined by CR LF, none holding an LF or ending in
         // a space, a tab, or a CR.
         let text = message.text();
@@ -86,6 +92,7 @@ fuzz_target!(|input: &[u8]| {
         check(message.signatures(), &[SignatureType::TEXT], text, cut);
     }
     if let Ok(signatures) = document::detached(input) {
+        assert!(!signatures.signatures().is_empty() || !signatures.skipped().is_empty());
         check(
             signatures.signatures(),
             &[SignatureType::BINARY, SignatureType::TEXT],

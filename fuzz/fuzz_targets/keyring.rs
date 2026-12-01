@@ -86,6 +86,7 @@ fuzz_target!(|input: &[u8]| {
     for certificate in &certificates {
         let authority = Authority::new(certificate, &policy, NOW);
         assert_eq!(authority.signers().count(), 1 + certificate.subkeys().len());
+        assert!(authority.lapse().is_ok() || authority.primary_user_id().is_none());
         for (key, standing) in authority.signers() {
             if let Ok(window) = standing {
                 let primary = certificate.primary().creation_time();

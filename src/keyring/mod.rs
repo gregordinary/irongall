@@ -147,22 +147,32 @@ impl Keyring {
         signatures: &'a [Signature],
         document: &[u8],
     ) -> Result<Verified<'a>, Refusal> {
-        if signatures.len() > policy.max_signatures() {
-            return Err(Refusal::of(Reason::TooManySignatures));
-        }
-        let hashes: Vec<DocumentHash<'a>> = signatures
+        // One past the bound is enough to tell that it is passed, and no
+        // more are begun, nor any hashed over the document.
+        let most = policy.max_signatures();
+        let mut hashes: Vec<DocumentHash<'a>> = signatures
             .iter()
             .filter_map(|signature| signature.document_hash().ok())
-            .map(|mut hash| {
-                hash.update(document);
-                hash
-            })
+            .take(most.saturating_add(1))
             .collect();
+        if hashes.len() > most {
+            return Err(Refusal::of(Reason::TooManySignatures));
+        }
+        for hash in &mut hashes {
+            hash.update(document);
+        }
         self.verify_hashed(policy, now, &hashes)
     }
 
     /// [`verify`](Self::verify), for a document hashed in pieces for each of
-    /// its signatures: see [`Signature::document_hash`].
+    /// its signatures that [`Signature::document_hash`] hashes it for.
+    ///
+    /// Those are the signatures the policy's
+    /// [`max_signatures`](Policy::max_signatures) counts, here and in
+    /// [`verify`](Self::verify), so the two give one verdict. Here the
+    /// document has been hashed for each by the time they are counted: a
+    /// caller counts them before it hashes the document, where its maker may
+    /// have given it any number.
     ///
     /// # Errors
     ///

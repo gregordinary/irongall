@@ -262,7 +262,7 @@ use statements::{Statement, Statements};
 /// - Every key irongall verifies with ([`Policy::accepts_key`]): RSA keys of
 ///   2048 bits or more, the narrowest RFC 9580 §12.4 permits verifying with,
 ///   and Ed25519 keys.
-/// - At most 16 signatures on a document.
+/// - At most 16 signatures on a document that are verified.
 /// - Signatures that have not expired.
 /// - A clock skew of 30 minutes: a signature dated up to that long after the
 ///   time it is judged at counts as made, since the signer's clock and the
@@ -349,17 +349,20 @@ impl Policy {
         self
     }
 
-    /// The most signatures a document may carry.
+    /// The most signatures a document may carry that are verified.
     ///
-    /// Each signature is hashed over the whole document and checked against
-    /// every key that may have made it, so the bound is what keeps the
-    /// document's maker from choosing how much work verifying it takes.
+    /// Each is hashed over the whole document and checked against every key
+    /// that may have made it, so the bound is what keeps the document's maker
+    /// from choosing how much work verifying it takes. Those passed over
+    /// without hashing the document are not counted: one that is not over a
+    /// document, or over a hash irongall does not implement, for which
+    /// [`Signature::document_hash`] begins no hash.
     pub fn max_signatures(&self) -> usize {
         self.max_signatures
     }
 
-    /// The policy with the most signatures a document may carry made
-    /// `count`.
+    /// The policy with the most signatures a document may carry that are
+    /// verified made `count`.
     #[must_use]
     pub fn with_max_signatures(mut self, count: usize) -> Policy {
         self.max_signatures = count;
@@ -594,7 +597,8 @@ impl Window {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Reason {
-    /// The document carries more signatures than the policy verifies.
+    /// The document carries more signatures than the policy verifies: see
+    /// [`Policy::max_signatures`].
     TooManySignatures,
     /// No signature on the document verifies with a key in the keyring.
     Unverified,

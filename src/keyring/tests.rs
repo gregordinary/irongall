@@ -348,18 +348,67 @@ fn a_document_hashed_in_pieces() {
         assert_eq!(verified.key(), two.public());
         assert_eq!(verified.signature(), &signatures[1]);
     }
-    let too_many = Policy::new().with_max_signatures(1);
-    let hashes: Vec<_> = signatures
-        .iter()
-        .map(|signature| signature.document_hash().unwrap())
-        .collect();
-    assert_eq!(
-        keyring
-            .verify_hashed(&too_many, NOW, &hashes)
-            .unwrap_err()
-            .reason(),
-        Reason::TooManySignatures
+}
+
+/// The most signatures a policy verifies are counted alike whether a document
+/// is hashed whole or in pieces: those it is hashed for, and not those passed
+/// over, such as one over a hash irongall does not implement.
+#[test]
+fn signatures_are_counted_alike_whole_and_in_pieces() {
+    let one = Key::ed25519(1, Version::V4, CREATED);
+    let keyring = Keyring::new([signing(&one)]);
+    let good = one
+        .sign(SignatureType::BINARY, SIGNED)
+        .over_document(DOCUMENT);
+    // Its hash algorithm, at the fourth octet of its body, made RIPEMD-160,
+    // and its type, at the second, made one over a user ID.
+    let altered = |at: usize, octet: u8| {
+        let mut packet = good.clone();
+        packet[6 + at] = octet;
+        forge::read(&packet)
+    };
+    let good = forge::read(&good);
+    let passed_over = [altered(3, 3), altered(1, 0x13)];
+    assert!(
+        passed_over
+            .iter()
+            .all(|signature| signature.document_hash().is_err())
     );
+    let stale = forge::read(
+        &one.sign(SignatureType::BINARY, CREATED - 1)
+            .over_document(DOCUMENT),
+    );
+    for most in 0..4 {
+        let policy = Policy::new().with_max_signatures(most);
+        for verified in 1..5 {
+            for skipped in 0..3 {
+                let mut signatures = passed_over[..skipped].to_vec();
+                signatures.extend(core::iter::repeat_n(stale.clone(), verified - 1));
+                signatures.push(good.clone());
+                let hashes: Vec<_> = signatures
+                    .iter()
+                    .filter_map(|signature| signature.document_hash().ok())
+                    .map(|mut hash| {
+                        hash.update(DOCUMENT);
+                        hash
+                    })
+                    .collect();
+                assert_eq!(hashes.len(), verified);
+                let pieces = keyring.verify_hashed(&policy, NOW, &hashes);
+                let (whole, work) =
+                    work::of(|| keyring.verify(&policy, NOW, &signatures, DOCUMENT));
+                assert_eq!(whole, pieces);
+                match whole {
+                    Ok(_) => assert!(verified <= most),
+                    Err(refusal) => {
+                        assert!(verified > most);
+                        assert_eq!(refusal.reason(), Reason::TooManySignatures);
+                        assert_eq!(work.hashed, 0);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A signature that names no issuer is tried with every key in the keyring,

@@ -35,6 +35,11 @@ public API changes, since a verifier's verdicts are part of its contract.
 - A subkey that is revoked is refused as `Reason::SubkeyRevoked` though the
   policy refuses it too, as a revoked primary key is refused as revoked.
   Earlier releases gave `Reason::WeakSubkey`.
+- `Policy::max_signatures` counts the signatures a document is hashed for,
+  in `Keyring::verify` as in `Keyring::verify_hashed`. Earlier releases also
+  counted, in `Keyring::verify` alone, those passed over, such as one over a
+  hash irongall does not implement, so the two could give one document
+  different verdicts.
 
 ### Fixed
 

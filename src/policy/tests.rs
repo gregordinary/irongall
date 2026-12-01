@@ -4125,10 +4125,12 @@ fn a_document_carrying_too_many_signatures_is_refused() {
     assert_eq!(verdict(&certificate, &over), Err(Reason::TooManySignatures));
     let raised = Policy::new().with_max_signatures(17);
     assert!(judge(&certificate, &over, &raised, NOW).is_ok());
-    // Every signature the document carries counts, those that cannot be
-    // hashed over it among them.
+    // One the document is not hashed for is passed over, and does not count.
     let standalone = primary.sign(SignatureType::STANDALONE, SIGNED).over(&[]);
     let mut mixed = at_bound.clone();
+    mixed.push(&standalone);
+    assert!(verdict(&certificate, &mixed).is_ok());
+    let mut mixed = over.clone();
     mixed.push(&standalone);
     assert_eq!(
         verdict(&certificate, &mixed),

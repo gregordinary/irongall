@@ -430,12 +430,12 @@ fn digest_size(hash: u8) -> Option<usize> {
 /// Whether irongall honors a subpacket of type `kind` marked critical, in a
 /// signature that is `embedded` in another or not: those it decodes, an
 /// embedded signature where it reads one, and those whose meaning cannot
-/// change whether a signature verifies (§5.2.3.7).
+/// change what a signature is worth (§5.2.3.7).
 fn honored(kind: u8, embedded: bool) -> bool {
     match kind {
         2 | 3 | 9 | 16 | 25 | 27 | 29 | 33 => true,
         32 => !embedded,
-        11 | 21 | 22 | 23 | 24 | 26 | 28 | 30 | 39 => true,
+        11 | 21 | 22 | 23 | 24 | 30 | 39 => true,
         _ => false,
     }
 }

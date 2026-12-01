@@ -287,7 +287,11 @@ pub(super) fn revocation_reason(body: &[u8]) -> Option<RevocationReason<'_>> {
 
 /// Whether irongall honors a subpacket of `subpacket_type` marked critical
 /// (RFC 9580 §5.2.3.7): it implements the type's meaning, or the meaning
-/// cannot change whether a signature verifies.
+/// cannot change what a signature is worth.
+///
+/// §5.2.3.7 lets an evaluator recognize a type without implementing it, but
+/// the mark is the signer's wish that the subpacket not be ignored, so one
+/// irongall would ignore refuses the signature.
 ///
 /// `embedded` is whether the subpacket is in an embedded signature, whose own
 /// embedded signatures are not read.
@@ -303,22 +307,22 @@ const fn honors_critical(subpacket_type: SubpacketType, embedded: bool) -> bool 
         | SubpacketType::KEY_FLAGS
         | SubpacketType::REASON_FOR_REVOCATION => true,
         SubpacketType::EMBEDDED_SIGNATURE => !embedded,
-        // Preferences for whoever encrypts to the key, and statements for a
-        // person to read: none bears on whether a signature verifies.
+        // Preferences for whoever encrypts to the key, and for the servers
+        // that hold it: none bears on what a signature is worth.
         SubpacketType::PREFERRED_SYMMETRIC_CIPHERS
         | SubpacketType::PREFERRED_HASH_ALGORITHMS
         | SubpacketType::PREFERRED_COMPRESSION_ALGORITHMS
         | SubpacketType::PREFERRED_AEAD_CIPHERSUITES
         | SubpacketType::FEATURES
         | SubpacketType::KEY_SERVER_PREFERENCES
-        | SubpacketType::PREFERRED_KEY_SERVER
-        | SubpacketType::POLICY_URI
-        | SubpacketType::SIGNERS_USER_ID => true,
+        | SubpacketType::PREFERRED_KEY_SERVER => true,
         // Every other type, including those RFC 9580 defines whose meaning
         // irongall does not implement: exportability, trust signatures and
         // their regular expressions, revocability, revocation keys, notations
-        // (irongall knows no notation's name), signature targets, and intended
-        // recipients.
+        // (irongall knows no notation's name), policy URIs (which policy a
+        // signature was made under is for a person to read), signers' user
+        // IDs (irongall judges the key that signs, and does not say which of
+        // its user IDs signed), signature targets, and intended recipients.
         _ => false,
     }
 }

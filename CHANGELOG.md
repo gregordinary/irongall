@@ -33,6 +33,14 @@ public API changes, since a verifier's verdicts are part of its contract.
   earlier one returned success for any document whose signatures were all
   passed over, since it required only that none failed.
 
+### Security
+
+- A signature that marks a Policy URI or a Signer's User ID critical is
+  refused, as a critical subpacket irongall does not honor: its signer asks
+  that the subpacket not be ignored, and irongall acts on neither. Earlier
+  releases ignored both. GnuPG, Sequoia, and OpenPGP.js do not mark either
+  critical unless asked to.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added

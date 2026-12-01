@@ -62,8 +62,11 @@
 //! - **RSA** keys verify from 2048 bits, the floor RFC 9580 §12.4 sets, to
 //!   8192, with an odd public exponent from 3 to 2^33 - 1.
 //! - **Critical subpackets** refuse their signature unless irongall
-//!   implements them or their meaning cannot change a verification
-//!   (§5.2.3.7). The [`signature`] module lists them.
+//!   implements them or their meaning cannot change what a signature is
+//!   worth, though §5.2.3.7 lets a reader recognize one without implementing
+//!   it. The [`signature`] module lists them. Among those that refuse are a
+//!   policy URI, which GnuPG accepts, and a signer's user ID, which GnuPG
+//!   refuses too.
 //! - **Malformed subpackets** refuse their signature: one of a type irongall
 //!   reads that is not of the type's form, among them a Primary User ID
 //!   whose Boolean is neither 0 nor 1, and one of a type it keeps without

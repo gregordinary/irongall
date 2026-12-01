@@ -71,9 +71,10 @@
 //! with, such as a DSA key, and otherwise that nothing verified.
 //!
 //! Each signature is hashed once, over the document and its own hashed
-//! fields, however many keys it is tried with, and the issuers it names are
-//! gathered once, so that the work of trying it grows with the keys tried
-//! and with the signature, not with the two multiplied. A key it is tried
+//! fields, however many keys it is tried with, the issuers it names are
+//! gathered once, and what the policy asks of the signature itself is read
+//! once, so that the work of trying it grows with the keys tried and with the
+//! signature, not with the two multiplied. A key it is tried
 //! with costs a public-key operation only if the two octets of its hash the
 //! signature carries are those of the hash. A certificate's own
 //! signatures are verified only once one of its keys has made a signature on
@@ -88,7 +89,7 @@ use core::fmt;
 
 use crate::cert::{self, Certificate};
 use crate::key::{Fingerprint, KeyId, PublicKey};
-use crate::policy::{self, Authority, Policy, Reason};
+use crate::policy::{self, Authority, DocumentSignature, Policy, Reason};
 use crate::signature::{DocumentHash, Signature};
 
 /// The certificates a caller trusts to sign documents.
@@ -184,6 +185,7 @@ impl Keyring {
             let signature = hash.signature();
             let issuers = Issuers::of(signature);
             let mut checks = hash.checks();
+            let mut judged = None;
             for (certificate, authority) in self.certificates.iter().zip(&mut authorities) {
                 for (index, key) in policy::keys(certificate).enumerate() {
                     let named = issuers.name(key);
@@ -208,10 +210,10 @@ impl Keyring {
                         authority.get_or_insert_with(|| Authority::new(certificate, policy, now));
                     // An authority holds a standing for each of its
                     // certificate's keys, in this order, so one is there.
-                    let standing = authority.standing(index).ok_or(Reason::Unverified);
-                    match standing
-                        .and_then(|standing| policy::accept(standing, signature, policy, now))
-                    {
+                    let standing = authority.standing(index).unwrap_or(Err(Reason::Unverified));
+                    let judged =
+                        judged.get_or_insert_with(|| DocumentSignature::of(signature, policy, now));
+                    match judged.accept(standing, now) {
                         Ok(()) => {
                             return Ok(Verified {
                                 certificate,

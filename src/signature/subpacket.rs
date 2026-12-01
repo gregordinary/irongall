@@ -128,7 +128,11 @@ impl<'a> Iterator for Subpackets<'a> {
 
     fn next(&mut self) -> Option<Subpacket<'a>> {
         match next(&mut self.area) {
-            Ok(framed) => framed.map(|framed| framed.subpacket),
+            Ok(framed) => {
+                #[cfg(test)]
+                crate::test_support::work::subpacket();
+                framed.map(|framed| framed.subpacket)
+            }
             // Reading the signature found the area well framed, so this is
             // not reached; the subpackets end rather than go on past a
             // subpacket that does not frame.

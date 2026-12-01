@@ -944,42 +944,67 @@ pub(crate) fn keys(certificate: &Certificate) -> impl Iterator<Item = &PublicKey
     core::iter::once(certificate.primary()).chain(certificate.subkeys().iter().map(Subkey::key))
 }
 
-/// Judges a signature over a document, made by a key whose standing is
-/// `standing`: whether it is accepted (see the
-/// [module documentation](self)).
-pub(crate) fn accept(
-    standing: Result<Window, Reason>,
-    signature: &Signature,
-    policy: &Policy,
-    now: u64,
-) -> Result<(), Reason> {
-    let window = standing?;
-    if !policy.accepts_hash_of(signature) {
-        return Err(Reason::WeakHash);
+/// What a signature over a document is worth apart from the key that made
+/// it, under a policy at a given time: what judging it takes from the
+/// signature itself.
+///
+/// It is read once, whichever keys the signature is judged by: the hashed
+/// area may hold as many subpackets as its packet does, and one key may be
+/// held by any number of certificates.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DocumentSignature {
+    /// Why it is refused whichever key made it, if it is, short of having
+    /// expired.
+    refusal: Option<Reason>,
+    /// When it was made.
+    made: u64,
+    /// Whether it had expired, and the policy requires that it had not.
+    stale: bool,
+}
+
+impl DocumentSignature {
+    /// Judges `signature` apart from the key that made it.
+    pub(crate) fn of(signature: &Signature, policy: &Policy, now: u64) -> DocumentSignature {
+        let made = u64::from(signature.creation_time());
+        let refusal = if !policy.accepts_hash_of(signature) {
+            Some(Reason::WeakHash)
+        } else if signature.signature_type() == SignatureType::TEXT && !policy.text_signatures {
+            Some(Reason::TextSignature)
+        } else if names_intended_recipients(signature) {
+            Some(Reason::IntendedRecipient)
+        } else if made > policy.horizon(now) {
+            Some(Reason::Postdated)
+        } else {
+            None
+        };
+        DocumentSignature {
+            refusal,
+            made,
+            stale: policy.fresh && has_expired(signature, now),
+        }
     }
-    if signature.signature_type() == SignatureType::TEXT && !policy.text_signatures {
-        return Err(Reason::TextSignature);
+
+    /// Judges the signature as made by a key whose standing is `standing`:
+    /// whether it is accepted (see the [module documentation](self)).
+    pub(crate) fn accept(&self, standing: Result<Window, Reason>, now: u64) -> Result<(), Reason> {
+        let window = standing?;
+        if let Some(reason) = self.refusal {
+            return Err(reason);
+        }
+        if self.made < u64::from(window.created) {
+            return Err(Reason::BeforeKeyCreation);
+        }
+        if !window.contains(self.made) {
+            return Err(Reason::AfterKeyExpiration);
+        }
+        if window.expires.is_some_and(|expires| now >= expires) {
+            return Err(Reason::KeyExpired);
+        }
+        if self.stale {
+            return Err(Reason::SignatureExpired);
+        }
+        Ok(())
     }
-    if names_intended_recipients(signature) {
-        return Err(Reason::IntendedRecipient);
-    }
-    let made = u64::from(signature.creation_time());
-    if made > policy.horizon(now) {
-        return Err(Reason::Postdated);
-    }
-    if made < u64::from(window.created) {
-        return Err(Reason::BeforeKeyCreation);
-    }
-    if !window.contains(made) {
-        return Err(Reason::AfterKeyExpiration);
-    }
-    if window.expires.is_some_and(|expires| now >= expires) {
-        return Err(Reason::KeyExpired);
-    }
-    if policy.fresh && has_expired(signature, now) {
-        return Err(Reason::SignatureExpired);
-    }
-    Ok(())
 }
 
 /// Whether a signature names intended recipients in its hashed area, which

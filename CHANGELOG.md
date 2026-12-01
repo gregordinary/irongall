@@ -117,6 +117,11 @@ public API changes, since a verifier's verdicts are part of its contract.
   prefix is the document's. Earlier releases prepared every key a signature
   was tried with, for each signature, so signatures that name no issuer and
   verify with nothing cost a preparation for each key in the keyring.
+- What a policy asks of a signature over a document, whoever made it, is
+  read from the signature once. Earlier releases read its hashed subpackets
+  again for each certificate that holds the key that made it, so a signature
+  with many, by a key that many trusted certificates hold, cost the two
+  multiplied.
 
 ## [0.2.0] - 2026-11-13
 

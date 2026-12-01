@@ -352,12 +352,13 @@ impl JsonParser<'_> {
 /// The work a computation does, counted on the thread that does it, so that
 /// a test can hold judging and verifying to the bounds they promise rather
 /// than time them: the octets passed to a signature's hash contexts, the
-/// public-key operations verifying a signature, and the keys prepared for
-/// those operations.
+/// public-key operations verifying a signature, the keys prepared for those
+/// operations, and the steps taken through a signature's subpackets.
 ///
 /// The library records each, in tests only, where it does the work:
 /// `hash::Context::update`, the check of a signature whose hash prefix
-/// matched, and the preparation of a key to verify with.
+/// matched, the preparation of a key to verify with, and the iterator over a
+/// subpacket area.
 pub(crate) mod work {
     use core::cell::Cell;
 
@@ -365,6 +366,7 @@ pub(crate) mod work {
         static HASHED: Cell<u64> = const { Cell::new(0) };
         static OPERATIONS: Cell<u64> = const { Cell::new(0) };
         static PREPARED: Cell<u64> = const { Cell::new(0) };
+        static SUBPACKETS: Cell<u64> = const { Cell::new(0) };
     }
 
     /// Records `octets` passed to a hash context.
@@ -382,6 +384,11 @@ pub(crate) mod work {
         PREPARED.with(|count| count.set(count.get() + 1));
     }
 
+    /// Records a step through a subpacket area, to a subpacket or to its end.
+    pub(crate) fn subpacket() {
+        SUBPACKETS.with(|count| count.set(count.get() + 1));
+    }
+
     /// What a computation cost.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) struct Work {
@@ -391,6 +398,8 @@ pub(crate) mod work {
         pub(crate) operations: u64,
         /// The keys it prepared for those operations.
         pub(crate) prepared: u64,
+        /// The steps it took through subpacket areas.
+        pub(crate) subpackets: u64,
     }
 
     /// The result of `compute`, and the work it did.
@@ -398,11 +407,13 @@ pub(crate) mod work {
         HASHED.with(|count| count.set(0));
         OPERATIONS.with(|count| count.set(0));
         PREPARED.with(|count| count.set(0));
+        SUBPACKETS.with(|count| count.set(0));
         let result = compute();
         let work = Work {
             hashed: HASHED.with(Cell::get),
             operations: OPERATIONS.with(Cell::get),
             prepared: PREPARED.with(Cell::get),
+            subpackets: SUBPACKETS.with(Cell::get),
         };
         (result, work)
     }

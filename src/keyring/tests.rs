@@ -15,7 +15,7 @@ use crate::packet::{self, Tag, Version};
 use crate::policy::{Authority, Policy, Reason};
 use crate::signature::{Signature, SignatureType, SubpacketType};
 use crate::test_support::forge::{self, Key};
-use crate::test_support::work::{self, Work};
+use crate::test_support::work;
 use crate::test_support::{vector, vector_bytes};
 
 const CREATED: u32 = 1_544_987_117;
@@ -498,13 +498,63 @@ fn the_work_of_trying_a_signature_does_not_multiply() {
     assert_eq!(verdict.unwrap_err().reason(), Reason::Unverified);
     // The salt and the document, which hashing begins with, and no more.
     assert_eq!(
-        work,
-        Work {
-            hashed: (unnamed.salt().len() + DOCUMENT.len()) as u64,
-            operations: 0,
-            prepared: 0,
-        }
+        (work.hashed, work.operations, work.prepared),
+        ((unnamed.salt().len() + DOCUMENT.len()) as u64, 0, 0)
     );
+}
+
+/// One signing subkey may be bound by any number of certificates, and a
+/// signature by it that the policy refuses is judged by each. What the policy
+/// asks of the signature itself is read once, so the subpackets it carries
+/// cost no more for each certificate that holds its key.
+#[test]
+fn a_signature_is_read_once_however_many_certificates_hold_its_key() {
+    let subkey = Key::ed25519(2, Version::V6, CREATED);
+    let certificate = |created: u32| {
+        let primary = Key::ed25519(1, Version::V6, created);
+        let back = subkey
+            .sign(SignatureType::PRIMARY_KEY_BINDING, CREATED + 100)
+            .over_subkey(&primary, &subkey);
+        forge::certificate(&[
+            &primary.primary(),
+            &primary
+                .sign(SignatureType::DIRECT_KEY, CREATED + 100)
+                .key_flags(0x03)
+                .over_key(&primary),
+            &subkey.subkey(),
+            &primary
+                .sign(SignatureType::SUBKEY_BINDING, CREATED + 100)
+                .key_flags(0x02)
+                .embed(&back)
+                .over_subkey(&primary, &subkey),
+        ])
+    };
+    let steps = |certificates: u32, subpackets: usize, refused: bool| {
+        let keyring: Keyring = (0..certificates)
+            .map(|at| certificate(CREATED + at))
+            .collect();
+        assert_eq!(keyring.certificates().len(), certificates as usize);
+        let mut signing = subkey.sign(SignatureType::BINARY, SIGNED);
+        for _ in 0..subpackets {
+            signing = signing.hashed(SubpacketType(101), &[]);
+        }
+        if refused {
+            // Expired a day after it was made, which is found last.
+            signing = signing.expiration(1);
+        }
+        let signature = forge::read(&signing.over_document(DOCUMENT));
+        let (verdict, work) = work::of(|| verify(&keyring, core::slice::from_ref(&signature)));
+        match refused {
+            true => assert_eq!(verdict.unwrap_err().reason(), Reason::SignatureExpired),
+            false => assert_eq!(verdict, Ok(subkey.public().fingerprint())),
+        }
+        work.subpackets
+    };
+    let each = |certificates: u32| steps(certificates, 1000, true) - steps(certificates, 0, true);
+    assert_eq!(each(1), each(40));
+    // A few times each, for the issuers, the recipients, and the expiration.
+    assert!(each(1) < 6 * 1000, "{}", each(1));
+    assert!(steps(40, 1000, false) < steps(40, 1000, true));
 }
 
 /// The one certificate in a GnuPG vector.

@@ -34,7 +34,8 @@ allow = [
 [advisories]
 ignore = [
     # Marvin Attack: recovering an RSA private key from the timing of its
-    # operations, in the `rsa` crate. No fixed release exists.
+    # operations, in the `rsa` crate. Fixed in 0.10, a line rPGP does not use
+    # yet.
     { id = "RUSTSEC-2023-0071", reason = "test-only; the RSA keys are generated from fixed seeds" },
     # Timing variability in `crypto-bigint` operations on secret integers,
     # through rPGP's elliptic-curve support. Fixed only in a line rPGP does

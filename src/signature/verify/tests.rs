@@ -882,6 +882,17 @@ fn a_hash_too_short_for_ed25519_is_attributed_but_does_not_verify() {
     );
 }
 
+/// Whether `checks` finds that its key made `signature` over `over`, the hash
+/// prefix compared before the equation is checked.
+fn made_by<'k>(
+    checks: &mut PrimaryChecks<'k>,
+    signature: &Signature,
+    over: Over<'k>,
+) -> Result<(), VerifyError> {
+    let claim = checks.claim(signature, over)?;
+    checks.made(&claim)
+}
+
 /// Checking a primary key's statements one after another answers as
 /// `verify` does, over every kind of part a statement may be over and every
 /// part of that kind, except that a hash too short for an Ed25519 signature
@@ -982,8 +993,11 @@ fn a_primary_keys_statements_are_checked_as_verify_checks_them() {
                     verdict => verdict,
                 };
                 assert_eq!(expected.is_ok(), part == *over_part);
-                assert_eq!(PrimaryChecks::new(key).made_by(&signature, over), expected);
-                let (made, work) = work::of(|| shared.made_by(&signature, over));
+                assert_eq!(
+                    made_by(&mut PrimaryChecks::new(key), &signature, over),
+                    expected
+                );
+                let (made, work) = work::of(|| made_by(&mut shared, &signature, over));
                 assert_eq!(made, expected);
                 if expected != Err(VerifyError::WrongSubject) {
                     let mut cost = shared.cost(&signature, over);
@@ -1021,7 +1035,7 @@ fn a_primary_keys_statements_are_checked_as_verify_checks_them() {
                     Err(VerifyError::WrongSubject) => Err(VerifyError::WrongSubject),
                     _ => Err(VerifyError::HashPrefixMismatch),
                 };
-                assert_eq!(shared.made_by(&inverted, over), expected);
+                assert_eq!(made_by(&mut shared, &inverted, over), expected);
                 cases += 1;
             }
         }
@@ -1043,7 +1057,7 @@ fn a_primary_keys_statements_are_checked_as_verify_checks_them() {
             primary.public().algorithm() == other.public().algorithm()
         );
         assert_eq!(
-            shared.made_by(&foreign, Over::Key),
+            made_by(&mut shared, &foreign, Over::Key),
             Err(
                 match primary.public().algorithm() == other.public().algorithm() {
                     true => VerifyError::BadSignature,

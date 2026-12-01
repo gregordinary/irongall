@@ -35,6 +35,10 @@ public API changes, since a verifier's verdicts are part of its contract.
 - The `document` module's example verifies with `Keyring::verify`. The
   earlier one returned success for any document whose signatures were all
   passed over, since it required only that none failed.
+- Judging a certificate checks no more signatures by their equation, in its
+  search for what the signatures out of place are over, than the certificate
+  holds, as documented. Earlier releases could check one more before they
+  refused the certificate.
 
 ### Security
 

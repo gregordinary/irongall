@@ -3343,7 +3343,9 @@ fn the_search_checks_no_more_equations_than_there_are_signatures() {
         let certificate = with_foreign(&primary, &user_ids, core::slice::from_ref(&foreign));
         let (judged, work) = work::of(|| verdict(&certificate, &[&document]));
         assert_eq!(judged, expected, "{count}");
-        assert!(work.operations <= 3 + 4 + 1, "{work:?}");
+        // Each of the three where it is placed, and the document's; then in
+        // the search, as many as the certificate holds and no more.
+        assert_eq!(work.operations, 3 + 1 + 3, "{work:?}");
     }
 }
 

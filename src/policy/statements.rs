@@ -31,8 +31,7 @@ use alloc::vec::Vec;
 use super::Policy;
 use crate::cert::Certificate;
 use crate::signature::{
-    Over, Prefix, PrimaryChecks, Signature, SignatureType, SubjectKind, VerifyError,
-    statement_kinds,
+    Over, Prefix, PrimaryChecks, Signature, SignatureType, SubjectKind, statement_kinds,
 };
 
 /// How many octets judging a certificate may hash searching for the parts
@@ -104,7 +103,7 @@ impl<'a> Statements<'a> {
     /// Which key made a statement is its equation's to say, without the
     /// floor RFC 9580 sets on an Ed25519 signature's hash, so a statement
     /// over a hash too short for its algorithm is attributed, and restricts
-    /// (see [`PrimaryChecks::made_by`]).
+    /// (see [`PrimaryChecks::claim`]).
     ///
     /// A certificate as its maker wrote it places every statement where it
     /// verifies, so what the search tries are the signatures other keys made,
@@ -283,11 +282,11 @@ impl<'a> Search<'a> {
             for (part, over) in candidates {
                 let cost = checks.cost(signature, over).saturating_add(TRY_OVERHEAD);
                 self.octets = self.octets.checked_sub(cost)?;
-                let made = checks.made_by(signature, over);
-                if made != Err(VerifyError::HashPrefixMismatch) {
-                    self.operations = self.operations.checked_sub(1)?;
-                }
-                if made.is_ok() {
+                let Ok(claim) = checks.claim(signature, over) else {
+                    continue;
+                };
+                self.operations = self.operations.checked_sub(1)?;
+                if checks.made(&claim).is_ok() {
                     statements.push(part, statement);
                     break;
                 }

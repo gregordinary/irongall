@@ -578,7 +578,7 @@ pub(crate) enum Prefix {
 /// This answers what [`Signature::verify`] answers, for a subject that begins
 /// with the primary key, through the same checks and the same framing, but
 /// for the floor on an Ed25519 signature's hash (see
-/// [`made_by`](Self::made_by)), and, through
+/// [`claim`](Self::claim)), and, through
 /// [`made_by_equation`](Self::made_by_equation), for the hash prefix. It is
 /// kept apart because judging a certificate may check one statement over
 /// several of its parts, and every statement over each part: a version 4
@@ -628,34 +628,47 @@ impl<'k> PrimaryChecks<'k> {
             && Context::new(signature.hash_algorithm).is_some()
     }
 
-    /// Checks that the primary key made `signature` over `over`, as
-    /// [`Signature::verify`] does over the subject the two make, but without
-    /// the floor RFC 9580 sets on the length of an Ed25519 signature's hash.
+    /// What is left of checking that the primary key made `signature` over
+    /// `over` once the signature's hash prefix is found to be that of the
+    /// hash over `over`: its equation, which [`made`](Self::made) checks.
     ///
-    /// The equation still establishes which key made the signature, and the
-    /// policy attributes a certificate's statements by it: one made over a
-    /// hash too short for its algorithm still restricts what the certificate
-    /// grants, and grants nothing, which the policy decides apart through
+    /// Together the two answer as [`Signature::verify`] does over the
+    /// subject the key and `over` make, but without the floor RFC 9580 sets
+    /// on the length of an Ed25519 signature's hash. The equation still
+    /// establishes which key made the signature, and the policy attributes a
+    /// certificate's statements by it: one made over a hash too short for
+    /// its algorithm still restricts what the certificate grants, and grants
+    /// nothing, which the policy decides apart through
     /// [`Signature::hash_too_short`].
     ///
-    /// As in [`Signature::verify`], a signature whose hash prefix is not
-    /// that of the hash over `over` is refused without its equation, which
-    /// is what keeps trying a signature over every part it may be over
-    /// affordable. [`made_by_equation`](Self::made_by_equation) checks the
-    /// equation whatever the prefix.
-    pub(crate) fn made_by(
+    /// As in [`Signature::verify`], a signature whose hash prefix is another
+    /// is refused without its equation, which is what keeps trying a
+    /// signature over every part it may be over affordable. The two are
+    /// apart so that a caller bounding the equations it checks can count
+    /// each before it is checked.
+    /// [`made_by_equation`](Self::made_by_equation) checks the equation
+    /// whatever the prefix.
+    pub(crate) fn claim<'s>(
         &mut self,
-        signature: &Signature,
+        signature: &'s Signature,
         over: Over<'k>,
-    ) -> Result<(), VerifyError> {
+    ) -> Result<Claim<'s>, VerifyError> {
         let (value, digest) = self.digest(signature, over, false)?;
-        signature.check_digest(&mut self.primary, value, &digest)
+        match signature.prefix_of(&digest) {
+            Prefix::Matches => Ok(Claim { value, digest }),
+            Prefix::Differs => Err(VerifyError::HashPrefixMismatch),
+        }
+    }
+
+    /// Checks the equation of a `claim`: see [`claim`](Self::claim).
+    pub(crate) fn made(&mut self, claim: &Claim<'_>) -> Result<(), VerifyError> {
+        check_equation(self.primary.prepared()?, claim.value, &claim.digest)
     }
 
     /// Checks that the primary key made `signature` over `over`, as
-    /// [`made_by`](Self::made_by) does, by the equation alone, whatever two
-    /// octets of the hash the signature carries, and says whether they are
-    /// that hash's.
+    /// [`claim`](Self::claim) and [`made`](Self::made) do, by the equation
+    /// alone, whatever two octets of the hash the signature carries, and
+    /// says whether they are that hash's.
     ///
     /// No signature covers the prefix, so anyone who handles a certificate
     /// can change it, and a statement whose equation holds is its key's
@@ -720,7 +733,7 @@ impl<'k> PrimaryChecks<'k> {
         Ok((value, signature.trailed(context)))
     }
 
-    /// How many octets [`made_by`](Self::made_by) hashes checking
+    /// How many octets [`claim`](Self::claim) hashes checking
     /// `signature` over `over`: for version 4, what follows the primary key,
     /// which is hashed once for each hash algorithm, and for version 6, the
     /// salt and the primary key too; then the signature's hashed fields and
@@ -795,6 +808,15 @@ impl<'k> PrimaryChecks<'k> {
         }
         hashed
     }
+}
+
+/// A signature whose hash prefix is that of its hash over a part of a
+/// certificate, but whose equation is not yet checked: see
+/// [`PrimaryChecks::claim`].
+#[derive(Debug)]
+pub(crate) struct Claim<'s> {
+    value: Value<'s>,
+    digest: Digest,
 }
 
 /// The hashes a signature over a subject may be made over.
@@ -1088,7 +1110,7 @@ impl DocumentChecks<'_, '_> {
     /// [`DocumentHash::verify`] does, but without the floor on the length of
     /// an Ed25519 signature's hash: which key made it is the equation's to
     /// say, and whether its hash is long enough the policy's (see
-    /// [`PrimaryChecks::made_by`]).
+    /// [`PrimaryChecks::claim`]).
     pub(crate) fn made_by(&mut self, key: &PublicKey) -> Result<(), VerifyError> {
         let hash = self.hash;
         let mut verifier = Verifier::new(key);

@@ -7,8 +7,9 @@ use alloc::vec::Vec;
 use super::RsaError;
 use crate::hash::{Digest, HashAlgorithm, HashFunction, Sha256};
 use crate::key::{KeyMaterial, PublicKey};
-use crate::packet::{self, Packet, Tag};
+use crate::packet::{self, Packet, Tag, Version};
 use crate::signature::{Signature, SignatureMaterial, SignatureType};
+use crate::test_support::forge::Key;
 use crate::test_support::{
     Json, digest, hashed_key, hashed_user_id, hex, signature_digest, vector, vector_bytes,
 };
@@ -316,6 +317,38 @@ fn key_bounds() {
             verify(&modulus, &e, &digest, signature),
             Err(RsaError::BadSignature)
         );
+    }
+}
+
+/// A signature must recover the whole of the encoding RFC 9580 §12.1.3 gives,
+/// its first two octets among it, whose block type no digest rests on. The
+/// test key signs encodings that differ from it in one field each.
+#[test]
+fn the_whole_encoding_is_compared() {
+    let key = Key::rsa(Version::V4, 0);
+    let KeyMaterial::Rsa { modulus, exponent } = key.public().material() else {
+        panic!("an RSA key");
+    };
+    let digest = Digest::Sha256(Sha256::digest(b"irongall"));
+    let encoding = super::encoding(&digest, 256);
+    let verdict = |encoded: &[u8]| verify(modulus, exponent, &digest, &key.recovering(encoded));
+    assert_eq!(verdict(&encoding), Ok(()));
+    // Another block type, a first octet that is not zero, and both.
+    for first in [[0, 0], [0, 2], [0, 0x81], [1, 1], [0x40, 1], [1, 2]] {
+        let mut altered = encoding.clone();
+        altered[..2].copy_from_slice(&first);
+        assert_eq!(verdict(&altered), Err(RsaError::BadSignature), "{first:?}");
+    }
+    // Both ends of the fill, what separates it, the DigestInfo's prefix, and
+    // the digest.
+    let digest_at = 256 - 32;
+    let info = digest_at - 19;
+    for at in [2, info - 2, info - 1, info, digest_at - 1, digest_at, 255] {
+        for flipped in [0x01, 0x80] {
+            let mut altered = encoding.clone();
+            altered[at] ^= flipped;
+            assert_eq!(verdict(&altered), Err(RsaError::BadSignature), "{at}");
+        }
     }
 }
 

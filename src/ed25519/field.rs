@@ -349,6 +349,11 @@ mod tests {
         // Limbs at their bound, and above p.
         elements.push(FieldElement([(1 << 52) - 1; 5]));
         elements.push(FieldElement([(1 << 51) + (1 << 17) - 1, 0, 0, 0, 0]));
+        // 2 p, and the last value that encodes as one not below p does.
+        for excess in [0, 18] {
+            let [l0, l1, l2, l3, l4] = [LOW_51 * 2; 5];
+            elements.push(FieldElement([l0 - 36 + excess, l1, l2, l3, l4]));
+        }
         for _ in 0..200 {
             let limbs = [0; 5].map(|_: u64| rng.next_u64() >> rng.below(13).saturating_add(12));
             elements.push(FieldElement(limbs));
@@ -377,7 +382,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 1060);
+        assert_eq!(checked, 1070);
     }
 
     #[test]
@@ -394,7 +399,7 @@ mod tests {
             }
             checked += 1;
         }
-        assert_eq!(checked, 212);
+        assert_eq!(checked, 214);
     }
 
     #[test]
@@ -411,7 +416,7 @@ mod tests {
             assert_eq!(a.is_odd(), bytes[0] & 1 == 1);
             checked += 1;
         }
-        assert_eq!(checked, 212);
+        assert_eq!(checked, 214);
         // Every value from p to 2^255 - 1 is a non-canonical encoding, of
         // the values 0 to 18, and so is anything with bit 255 set.
         for excess in 0u8..19 {

@@ -140,6 +140,11 @@ const CASES: &[Case] = &[
         Kind::Document,
         embedded_signatures,
     ),
+    case(
+        "one signature, its unhashed area embedded signatures of no length",
+        Kind::Document,
+        empty_embedded_signatures,
+    ),
     case("armor headers of no value", Kind::Document, armor_headers),
     case(
         "a cleartext message's blank lines",
@@ -554,6 +559,18 @@ fn embedded_signatures(count: usize) -> (usize, Measured) {
         panic!("one signature");
     };
     assert_eq!(signature.embedded_signatures().len(), count);
+    (input.len(), measured)
+}
+
+/// Embedded Signature subpackets too short to hold one, the first of which
+/// refuses the signature: room is made for none of them.
+fn empty_embedded_signatures(count: usize) -> (usize, Measured) {
+    let input = version_6_signature(&[0x01, 32].repeat(count));
+    let (detached, measured) = read_document(&input);
+    assert_eq!(
+        (detached.signatures().len(), detached.skipped().len()),
+        (0, 1)
+    );
     (input.len(), measured)
 }
 

@@ -967,6 +967,18 @@ pub(crate) mod forge {
             }
         }
 
+        /// The value of a signature by the RSA key that recovers `encoded`, an
+        /// encoding of the test's choosing, below the modulus, which may be
+        /// none a signature can be made over (RFC 9580 §12.1.3).
+        pub(crate) fn recovering(&self, encoded: &[u8]) -> Vec<u8> {
+            let Secret::Rsa { modulus, exponent } = &self.secret else {
+                panic!("not an RSA key");
+            };
+            let encoded = BigUint::from_bytes_be(encoded);
+            assert!(encoded < *modulus);
+            encoded.modpow(exponent, modulus).to_bytes_be()
+        }
+
         /// The key's signature material over `digest`.
         fn material(&self, algorithm: HashAlgorithm, digest: &[u8]) -> Vec<u8> {
             match (&self.secret, self.public.version()) {
@@ -975,13 +987,12 @@ pub(crate) mod forge {
                     [mpi(&native[..32]), mpi(&native[32..])].concat()
                 }
                 (Secret::Ed25519(secret), Version::V6) => secret.sign(digest).to_bytes().to_vec(),
-                (Secret::Rsa { modulus, exponent }, _) => {
+                (Secret::Rsa { modulus, .. }, _) => {
                     let size = (modulus.bits() as usize).div_ceil(8);
                     let info = digest_info(algorithm);
                     let padding = size - 3 - info.len() - digest.len();
                     let encoded = [&[0, 1][..], &vec![0xFF; padding], &[0], info, digest].concat();
-                    let value = BigUint::from_bytes_be(&encoded).modpow(exponent, modulus);
-                    mpi(&value.to_bytes_be())
+                    mpi(&self.recovering(&encoded))
                 }
             }
         }

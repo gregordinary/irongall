@@ -444,8 +444,14 @@ fn signature_packets_are_kept_or_passed_over() {
 
     // Every Signature packet passed over, whether for its type or because it
     // does not read: the reasons are kept, and no signature is.
-    for passed_over in [&critical[..], &retyped(0x13), UNREAD] {
-        let data = [&filler[..], passed_over, &filler].concat();
+    // Of every type that is not made over the document, a standalone
+    // signature's, which is made over nothing, among them.
+    let others = (2..=u8::MAX).map(retyped);
+    for passed_over in [critical.to_vec(), UNREAD.to_vec()]
+        .into_iter()
+        .chain(others)
+    {
+        let data = [&filler[..], &passed_over, &filler].concat();
         let read = detached(&data).unwrap();
         assert_eq!((read.signatures().len(), read.skipped().len()), (0, 1));
         let read = cleartext(&message("", b"foo", &data)).unwrap();

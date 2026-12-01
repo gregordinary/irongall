@@ -698,14 +698,25 @@ mod tests {
             assert_eq!(failure(&body), (kind, offset), "{body:02X?}");
         }
 
-        // Another type of packet.
-        let input = [0xC2, 0x00];
-        let packet = packets(&input).next().unwrap().unwrap();
-        let error = PublicKey::from_packet(&packet).unwrap_err();
-        assert_eq!(
-            (error.kind(), error.offset()),
-            (PacketErrorKind::UnexpectedType, 0)
-        );
+        // Another type of packet, whatever it holds: a secret key's body
+        // begins as its public key's does.
+        let body = body(4, 27, &[0x11; 32]);
+        let length = u8::try_from(body.len()).unwrap();
+        for tag in (1..=0x3F).map(Tag) {
+            let input = [&[0xC0 | tag.number(), length][..], &body].concat();
+            let packet = packets(&input).next().unwrap().unwrap();
+            let read = PublicKey::from_packet(&packet);
+            if [Tag::PUBLIC_KEY, Tag::PUBLIC_SUBKEY].contains(&tag) {
+                assert!(read.is_ok(), "{tag}");
+                continue;
+            }
+            let error = read.unwrap_err();
+            assert_eq!(
+                (error.kind(), error.offset()),
+                (PacketErrorKind::UnexpectedType, 0),
+                "{tag}"
+            );
+        }
     }
 
     #[test]

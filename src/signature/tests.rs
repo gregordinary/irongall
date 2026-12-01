@@ -255,6 +255,7 @@ fn typed_subpackets_read_the_last_in_the_hashed_area() {
     let unhashed_fingerprint = [&[0x04][..], &[0x55; 20]].concat();
     let hashed = [
         created(),
+        subpacket(0x02, &[0x05, 0x06, 0x07, 0x08]),
         subpacket(0x03, &[0, 0, 0, 10]),
         subpacket(0x83, &[0, 0, 0, 20]),
         subpacket(0x09, &[0, 0, 1, 0]),
@@ -267,12 +268,14 @@ fn typed_subpackets_read_the_last_in_the_hashed_area() {
     ]
     .concat();
     let unhashed = [
+        subpacket(0x02, &[0x09, 0x0A, 0x0B, 0x0C]),
         subpacket(0x03, &[0, 0, 0, 99]),
         subpacket(0x10, &issuer),
         subpacket(0x21, &unhashed_fingerprint),
     ]
     .concat();
     let signature = parse(&v4(&hashed, &unhashed)).unwrap();
+    assert_eq!(signature.creation_time(), 0x0506_0708);
     assert_eq!(signature.expiration_time(), Some(20));
     // The last key expiration is zero: the key does not expire.
     assert_eq!(signature.key_expiration_time(), None);
@@ -292,8 +295,8 @@ fn typed_subpackets_read_the_last_in_the_hashed_area() {
         signature.issuer_fingerprints().collect::<Vec<_>>(),
         [Fingerprint::V4([0x44; 20]), Fingerprint::V4([0x55; 20])]
     );
-    assert_eq!(signature.hashed_subpackets().count(), 10);
-    assert_eq!(signature.unhashed_subpackets().count(), 3);
+    assert_eq!(signature.hashed_subpackets().count(), 11);
+    assert_eq!(signature.unhashed_subpackets().count(), 4);
 
     // Subpackets only in the unhashed area are not read as the signature's.
     let unhashed = [
@@ -665,11 +668,26 @@ fn material() {
         read(4, 22, &legacy).unwrap().material(),
         SignatureMaterial::Ed25519(native)
     );
-    // Longer than 32 octets, as on Ed448Legacy: another curve.
+    // Longer than 32 octets, as on Ed448Legacy: another curve. Either integer
+    // alone is enough, by one octet: cut to 32, it would be another's.
     let ed448 = [&[0x01, 0xC7][..], &[0x44; 57], &[0x01, 0xC7], &[0x44; 57]].concat();
+    let r = [&[0x00, 0xEF][..], &r].concat();
+    let s = [&[0x00, 0xFE][..], &[0x33; 32]].concat();
+    let long = [&[0x01, 0x01, 0x01][..], &[0x33; 32]].concat();
+    for opaque in [
+        ed448,
+        [&long[..], &s].concat(),
+        [&r[..], &long].concat(),
+        [&long[..], &long].concat(),
+    ] {
+        assert_eq!(
+            read(4, 22, &opaque).unwrap().material(),
+            SignatureMaterial::Opaque
+        );
+    }
     assert_eq!(
-        read(4, 22, &ed448).unwrap().material(),
-        SignatureMaterial::Opaque
+        read(4, 22, &[r, s].concat()).unwrap().material(),
+        SignatureMaterial::Ed25519(native)
     );
     // RFC 9580 §5.2.3.3.1 forbids EdDSALegacy in version 6.
     assert_eq!(
@@ -819,6 +837,75 @@ fn embedded_signatures_are_read_one_level_deep() {
         failure(&v4(&created(), &subpacket(32, &unread))),
         (PacketErrorKind::MissingCreationTime, 26)
     );
+}
+
+/// Read only to weigh what it restricts, a signature is read past what
+/// irongall cannot honor in it: what follows that is read as it would be
+/// alone, so that nothing it states is lost.
+#[test]
+fn what_an_unhonored_reading_overlooks() {
+    let unhonored = |hashed: &[Vec<u8>], unhashed: &[Vec<u8>]| {
+        let body = body(
+            4,
+            0x18,
+            27,
+            8,
+            &hashed.concat(),
+            &unhashed.concat(),
+            &[0x11; 64],
+        );
+        assert!(parse(&body).is_err());
+        let signature = parse_with(&body, Signature::from_packet_unhonored).unwrap();
+        assert_eq!(signature.creation_time(), 0x0102_0304);
+        assert_eq!(signature.hash_prefix(), [0xAB, 0xCD]);
+        assert_eq!(signature.material(), SignatureMaterial::Ed25519([0x11; 64]));
+        signature
+    };
+    let areas = |signature: &Signature| {
+        let (covered, uncovered) = signature.embedded_by_area();
+        (covered.len(), uncovered.len())
+    };
+    let back = subpacket(32, &body(4, 0x19, 27, 8, &created(), &[], &[0x22; 64]));
+    let issuer = subpacket(0x10, &[0x5A; 8]);
+    let signing = subpacket(0x1B, &[0x02]);
+
+    // An embedded signature that does not read is left out, in either area:
+    // one with no creation time, and one too short to be any.
+    let no_time = body(4, 0x19, 27, 8, &[], &[], &[0x22; 64]);
+    for unread in [subpacket(32, &no_time), subpacket(32, &[4, 0x19])] {
+        let signature = unhonored(
+            &[created(), unread.clone(), back.clone(), signing.clone()],
+            core::slice::from_ref(&issuer),
+        );
+        assert_eq!(areas(&signature), (1, 0));
+        assert!(signature.key_flags().unwrap().may_sign());
+        assert_eq!(signature.issuer_key_ids().count(), 1);
+        let signature = unhonored(&[created()], &[unread, back.clone(), issuer.clone()]);
+        assert_eq!(areas(&signature), (0, 1));
+        assert_eq!(signature.issuer_key_ids().count(), 1);
+    }
+
+    // An unhashed area that does not read is taken for an empty one, what
+    // comes before the subpacket that fails among it.
+    for broken in [vec![0x05, 0x10], vec![0x00], vec![0xFF, 0x00]] {
+        let signature = unhonored(
+            &[created(), back.clone(), signing.clone()],
+            &[back.clone(), issuer.clone(), broken],
+        );
+        assert_eq!(areas(&signature), (1, 0));
+        assert_eq!(signature.unhashed_subpackets().count(), 0);
+        assert_eq!(signature.issuer_key_ids().count(), 0);
+        assert!(signature.key_flags().unwrap().may_sign());
+    }
+
+    // What a subpacket that is not of its type's form says is taken for the
+    // more restrictive of what it might.
+    for malformed in [&[][..], &[2], &[1, 1], &[0xFF]] {
+        let signature = unhonored(&[created(), subpacket(0x07, malformed)], &[]);
+        assert!(!signature.is_revocable() && signature.is_exportable());
+        let signature = unhonored(&[created(), subpacket(0x04, malformed)], &[]);
+        assert!(signature.is_revocable() && !signature.is_exportable());
+    }
 }
 
 #[test]

@@ -3246,6 +3246,84 @@ fn the_primary_user_id() {
     );
 }
 
+/// A certificate that grants nothing has no primary user ID, whatever the
+/// reason, though a user ID's certification is in force.
+#[test]
+fn a_certificate_that_grants_nothing_has_no_primary_user_id() {
+    let named = |primary: &Key, parts: &[&[u8]], policy: &Policy| {
+        let key = primary.primary();
+        let user_id = forge::user_id(USER_ID);
+        let certified = certification(primary, CREATED, Some(CERTIFY | SIGN), None);
+        let mut all: Vec<&[u8]> = vec![&key];
+        all.extend(parts);
+        all.extend([&user_id[..], &certified]);
+        let certificate = forge::certificate(&all);
+        let authority = Authority::new(&certificate, policy, NOW);
+        let user_id = authority.primary_user_id().map(UserId::value);
+        assert_eq!(user_id.is_some(), authority.lapse().is_ok());
+        (
+            authority.lapse(),
+            user_id.map(<[u8]>::to_vec).unwrap_or_default(),
+        )
+    };
+    let granted = (Ok(None), USER_ID.as_bytes().to_vec());
+    let refused = |reason: Reason| (Err(reason), Vec::new());
+    let default = Policy::new();
+
+    for primary in [ed25519(1), Key::rsa(Version::V4, CREATED)] {
+        assert_eq!(named(&primary, &[], &default), granted);
+        let revoked = primary
+            .sign(SignatureType::KEY_REVOCATION, CREATED + DAY)
+            .over_key(&primary);
+        assert_eq!(
+            named(&primary, &[&revoked], &default),
+            refused(Reason::CertificateRevoked)
+        );
+        let unhonored = primary
+            .sign(SignatureType::DIRECT_KEY, CREATED)
+            .critical_notation()
+            .over_key(&primary);
+        assert_eq!(
+            named(&primary, &[&unhonored], &default),
+            refused(Reason::UnhonoredSelfSignature)
+        );
+    }
+    let rsa = Key::rsa(Version::V4, CREATED);
+    assert_eq!(
+        named(&rsa, &[], &default.clone().with_rsa_minimum_bits(3072)),
+        refused(Reason::WeakPrimaryKey)
+    );
+    let weak = rsa
+        .sign(SignatureType::DIRECT_KEY, SIGNED)
+        .hash(HashAlgorithm::SHA1)
+        .over_key(&rsa);
+    assert_eq!(
+        named(&rsa, &[&weak], &default),
+        refused(Reason::WeakSelfSignature)
+    );
+    let v6 = Key::ed25519(1, Version::V6, CREATED);
+    assert_eq!(
+        named(&v6, &[], &default),
+        refused(Reason::MissingDirectKeySignature)
+    );
+    let direct = v6.sign(SignatureType::DIRECT_KEY, CREATED).over_key(&v6);
+    assert_eq!(named(&v6, &[&direct], &default), granted);
+
+    // GnuPG's revoked certificate.
+    let data = crate::test_support::vector_bytes("gnupg/lifecycle.pgp");
+    let mut revoked = 0;
+    for certificate in crate::cert::certificates(&data) {
+        let certificate = certificate.unwrap();
+        let authority = Authority::new(&certificate, &default, NOW);
+        assert_eq!(
+            authority.primary_user_id().is_some(),
+            authority.lapse().is_ok()
+        );
+        revoked += usize::from(authority.lapse() == Err(Reason::CertificateRevoked));
+    }
+    assert_eq!(revoked, 1);
+}
+
 /// A certificate grants nothing unless a self-signature in force binds its
 /// primary key. Its subkeys rest on that binding: without it, removing the
 /// self-signatures that state the key's expiration would lift it for them.
@@ -3610,12 +3688,18 @@ fn a_recent_self_signature_over_a_weak_hash_refuses_its_certificate() {
         );
         assert!(judge(&certificate, &[&document], &accepting, NOW).is_ok());
     }
-    // A user ID it certifies is not the primary user ID, though marked so.
+    // Then no user ID is the primary one, and under a policy that accepts the
+    // hash, the user ID marked so is.
+    let certificate = with(&[&fresh, &other]);
     assert_eq!(
-        Authority::new(&with(&[&fresh, &other]), &Policy::new(), NOW)
+        Authority::new(&certificate, &Policy::new(), NOW).primary_user_id(),
+        None
+    );
+    assert_eq!(
+        Authority::new(&certificate, &accepting, NOW)
             .primary_user_id()
-            .map(|user_id| user_id.value().to_vec()),
-        Some(USER_ID.as_bytes().to_vec())
+            .map(UserId::value),
+        Some(second.as_bytes())
     );
 
     // A certification revocation is held to the same date, since a

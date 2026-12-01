@@ -60,6 +60,10 @@ public API changes, since a verifier's verdicts are part of its contract.
   certification grant it where the direct-key signature stated no key
   flags, though RFC 9580 §5.2.3.10 applies a certification's subpackets to
   its user ID. A user ID still restricts the key.
+- `policy::Authority::primary_user_id` is `None` for a certificate that
+  grants nothing, such as a revoked one or one whose primary key the policy
+  refuses. Earlier releases returned a user ID for such a certificate unless
+  its primary key was one irongall does not verify with.
 
 ## [0.2.0] - 2026-11-13
 

@@ -842,7 +842,7 @@ impl<'a> Authority<'a> {
             certificate,
             lapse: anchor,
             standings,
-            primary_user_id: governing.primary_user_id(policy),
+            primary_user_id: anchor.ok().and_then(|_| governing.primary_user_id(policy)),
         }
     }
 
@@ -886,7 +886,9 @@ impl<'a> Authority<'a> {
     /// certifications are in force, one marked primary; among several, or
     /// where none is marked, one certified over a hash the policy accepts;
     /// among several still, the one certified most recently, or else the
-    /// first. `None` if no user ID's certification is in force.
+    /// first. `None` if no user ID's certification is in force, or if the
+    /// certificate grants nothing, for whatever reason
+    /// [`lapse`](Self::lapse) gives, such as a revoked one.
     ///
     /// RFC 9580 §5.2.3.27 leaves the choice to the implementation when no
     /// user ID is marked; this one is stable, so one certificate always
@@ -1185,20 +1187,15 @@ impl<'a> Governing<'a> {
         }
     }
 
-    /// See [`Authority::primary_user_id`]. `None` if the primary key's
-    /// statements may not all have been found.
+    /// See [`Authority::primary_user_id`]. Asked of a certificate that grants
+    /// something, so irongall honors every self-signature in force, and none
+    /// rests on a hash on which it may not grant.
     fn primary_user_id(&self, policy: &Policy) -> Option<&'a UserId> {
-        if self.unbounded {
-            return None;
-        }
         let mut best: Option<(&UserId, (bool, bool, u32))> = None;
         for governing in &self.in_force {
             let Some(user_id) = governing.user_id else {
                 continue;
             };
-            if !governing.honored || governing.weak {
-                continue;
-            }
             let certification = governing.signature;
             let rank = (
                 certification.is_primary_user_id(),

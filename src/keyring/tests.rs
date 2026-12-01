@@ -507,10 +507,7 @@ fn gnupg_certificates() {
     );
     let lifecycle = gnupg("lifecycle");
     let authority = Authority::new(&lifecycle, &Policy::new(), MARCH_2026);
-    assert_eq!(
-        authority.primary_user_id().map(|user_id| user_id.value()),
-        Some(&b"irongall test, lifecycle <lifecycle@example.invalid>"[..])
-    );
+    assert_eq!(authority.primary_user_id(), None);
     // Made to expire in a year, and extended to five once its second user ID
     // was revoked, which GnuPG does not re-sign: the extension holds, and the
     // revoked user ID's stale certification restricts nothing.

@@ -174,9 +174,12 @@ and a case in `divergences.rs` that produces it.
   the size of the input and refuses once the bound is reached, rather than
   pass over what it did not reach. What judging a document's signature takes
   from the signature itself is read once, whichever keys and certificates it
-  is judged by. The unit tests count the octets hashed, the public-key
-  operations performed, the keys prepared for them, and the subpackets read
-  (`test_support::work`), so a bound is held by a test rather than a timing.
+  is judged by, and judging a certificate reads the material of each of its
+  keys and signatures no more than a few times, however many of each there
+  are. The unit tests count the octets hashed, the public-key operations
+  performed, the keys prepared for them, the subpackets read, and the octets
+  of material read (`test_support::work`), so a bound is held by a test
+  rather than a timing.
   Memory is linear in the input as well, and SECURITY.md states how many
   times its size a document and a keyring are held in, and how many times a
   certificate's size judging it allocates. What can be read again from

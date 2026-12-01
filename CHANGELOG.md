@@ -139,6 +139,12 @@ public API changes, since a verifier's verdicts are part of its contract.
   again for each certificate that holds the key that made it, so a signature
   with many, by a key that many trusted certificates hold, cost the two
   multiplied.
+- The integers of a key or a signature are read a few times at most, however
+  many parts of a certificate a signature is tried over and however many keys
+  a document's signature is tried with. A version 4 key or signature may write
+  each with 8 KB of leading zero octets, and earlier releases passed over them
+  again for each try, and for each back-signature of a subkey: up to 24 KB,
+  which no bound counted, where a try is otherwise charged some 150 octets.
 - A text signature verifies over no document that is not UTF-8, which RFC
   9580 §5.2.4 has the text it is made over encoded in. Earlier releases
   hashed the octets whatever they were, so a text signature over a file that

@@ -16,7 +16,7 @@ use crate::keyring::Keyring;
 use crate::packet::{self, Tag, Version};
 use crate::signature::{PrimaryChecks, Signature, SignatureType, Subject, SubpacketType};
 use crate::test_support::forge::{self, Key};
-use crate::test_support::{hashed_key, hashed_user_id, signature_digest, work};
+use crate::test_support::{hashed_key, hashed_user_id, padded_mpi, signature_digest, work};
 
 /// When the keys of most tests were made: 2018-12-16.
 const CREATED: u32 = 1_544_987_117;
@@ -2002,13 +2002,12 @@ fn padded_rsa(created: u32) -> Key {
     let KeyMaterial::Rsa { modulus, exponent } = rsa.public().material() else {
         panic!("an RSA key");
     };
-    let padded = |value: &[u8]| [&[0xFF, 0xFF][..], &vec![0; 8192 - value.len()], value].concat();
     let body = [
         &[4][..],
         &created.to_be_bytes(),
         &[1],
-        &padded(modulus),
-        &padded(exponent),
+        &padded_mpi(modulus),
+        &padded_mpi(exponent),
     ]
     .concat();
     let key = Key::with_body(&rsa, &body);
@@ -2101,6 +2100,9 @@ fn the_back_signatures_of_a_subkey_hash_its_keys_once() {
     // twelve octets of hashed fields and six of trailer.
     let many = judged(&[binding(1000)]);
     assert_eq!(many.hashed, alone.hashed + keys + 2 * 3 + 1000 * 18);
+    // Neither key's material is read again for them, and each one's is read
+    // once: an integer of zero, its length alone.
+    assert_eq!(many.material, alone.material + 1000 * 2);
     // As many governing bindings, the same but for what nothing covers.
     let bindings: Vec<Vec<u8>> = (1000..1010).map(binding).collect();
     let tied = judged(&bindings);
@@ -3707,6 +3709,86 @@ fn the_search_checks_no_more_equations_than_there_are_signatures() {
         // Each of the three where it is placed, and the document's; then in
         // the search, as many as the certificate holds and no more.
         assert_eq!(work.operations, 3 + 1 + 3, "{work:?}");
+    }
+}
+
+/// A version 4 key or signature may write its integers with leading zero
+/// octets, 8 KB of them each, and reading one passes over them. Judging a
+/// certificate reads each key and each signature a few times, however many
+/// parts the signature is tried over and however many signatures are checked
+/// with the key, so that what it reads grows with the certificate, not with
+/// two parts of it multiplied.
+#[test]
+fn judging_reads_each_key_and_signature_a_few_times() {
+    for primary in [padded_rsa(CREATED), ed25519(1)] {
+        let user_ids: Vec<String> = (0..40).map(|at| format!("u{at}")).collect();
+        // Made over a user ID that is not there, so tried over every one: a
+        // certification revocation over the primary key alone as well.
+        let misplaced: Vec<Vec<u8>> = (0..10)
+            .flat_map(|at| {
+                [
+                    SignatureType::GENERIC_CERTIFICATION,
+                    SignatureType::CERTIFICATION_REVOCATION,
+                ]
+                .map(|signature_type| {
+                    primary
+                        .sign(signature_type, CREATED + at)
+                        .over_user_id(&primary, "gone")
+                })
+            })
+            .collect();
+        let padded: Vec<Vec<u8>> = misplaced
+            .iter()
+            .map(|signature| forge::with_padded_integers(signature))
+            .collect();
+        for misplaced in [misplaced, padded] {
+            let certificate = with_foreign(&primary, &user_ids, &misplaced);
+            let length = primary.public().body().len() + signature_octets(&certificate);
+            let (judged, work) = work::of(|| standings(&certificate, NOW));
+            assert_eq!(judged, [Ok(window(CREATED, None))]);
+            assert!(work.material <= 4 * length as u64, "{length} {work:?}");
+        }
+    }
+}
+
+/// A signature the primary key cannot have made, of another algorithm or over
+/// a hash irongall does not implement, is searched for over no part, and
+/// spends nothing of the bound on searching.
+#[test]
+fn what_the_primary_key_cannot_have_made_spends_nothing_of_the_search() {
+    let primary = ed25519(1);
+    let user_ids: Vec<String> = (0..300).map(|at| format!("u{at}")).collect();
+    let by = |key: &Key| {
+        key.sign(SignatureType::GENERIC_CERTIFICATION, CREATED)
+            .over_user_id(&primary, "u0")
+    };
+    // One over SHA2-256, renamed: which hash it names is part of what it
+    // covers, but none is searched for either way.
+    let over = |hash: HashAlgorithm| {
+        let mut packet = by(&ed25519(5));
+        // After the packet's header, of six octets, and three of the body's.
+        packet[9] = hash.number();
+        assert_eq!(forge::read(&packet).hash_algorithm(), hash);
+        packet
+    };
+    let of_another = by(&Key::rsa(Version::V4, CREATED));
+    let searched = over(HashAlgorithm::SHA256);
+    for (foreign, spends) in [
+        (of_another, false),
+        (over(HashAlgorithm::MD5), false),
+        (over(HashAlgorithm::RIPEMD160), false),
+        (over(HashAlgorithm(110)), false),
+        (searched, true),
+    ] {
+        let certificate = with_foreign(&primary, &user_ids, &vec![foreign; 10]);
+        let (judged, work) = work::of(|| standings(&certificate, NOW));
+        if spends {
+            assert_eq!(judged, [Err(Reason::UnattributedSignatures)]);
+        } else {
+            assert_eq!(judged, [Ok(window(CREATED, None))]);
+            // The primary key's own two statements.
+            assert_eq!(work.operations, 2);
+        }
     }
 }
 

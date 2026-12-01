@@ -1,6 +1,7 @@
 //! Helpers the unit tests share.
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::hash::{
@@ -54,6 +55,12 @@ pub(crate) fn mpi(value: &[u8]) -> Vec<u8> {
         None => 0,
     };
     [&u16::try_from(bits).unwrap().to_be_bytes()[..], value].concat()
+}
+
+/// The multiprecision integer of `value` with as many leading zero octets as
+/// its length can state, 65535 bits: 8 KB long. Version 4 tolerates it.
+pub(crate) fn padded_mpi(value: &[u8]) -> Vec<u8> {
+    [&[0xFF, 0xFF][..], &vec![0; 8192 - value.len()], value].concat()
 }
 
 /// Reads a vendored test-vector file, named relative to `tests/vectors`.
@@ -367,6 +374,7 @@ pub(crate) mod work {
         static OPERATIONS: Cell<u64> = const { Cell::new(0) };
         static PREPARED: Cell<u64> = const { Cell::new(0) };
         static SUBPACKETS: Cell<u64> = const { Cell::new(0) };
+        static MATERIAL: Cell<u64> = const { Cell::new(0) };
     }
 
     /// Records `octets` passed to a hash context.
@@ -389,6 +397,12 @@ pub(crate) mod work {
         SUBPACKETS.with(|count| count.set(count.get() + 1));
     }
 
+    /// Records `octets` of a key's or a signature's material read again from
+    /// its body, a pass over its integers' leading zero octets included.
+    pub(crate) fn material(octets: usize) {
+        MATERIAL.with(|count| count.set(count.get() + octets as u64));
+    }
+
     /// What a computation cost.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) struct Work {
@@ -400,6 +414,8 @@ pub(crate) mod work {
         pub(crate) prepared: u64,
         /// The steps it took through subpacket areas.
         pub(crate) subpackets: u64,
+        /// The octets of keys' and signatures' material it read.
+        pub(crate) material: u64,
     }
 
     /// The result of `compute`, and the work it did.
@@ -408,12 +424,14 @@ pub(crate) mod work {
         OPERATIONS.with(|count| count.set(0));
         PREPARED.with(|count| count.set(0));
         SUBPACKETS.with(|count| count.set(0));
+        MATERIAL.with(|count| count.set(0));
         let result = compute();
         let work = Work {
             hashed: HASHED.with(Cell::get),
             operations: OPERATIONS.with(Cell::get),
             prepared: PREPARED.with(Cell::get),
             subpackets: SUBPACKETS.with(Cell::get),
+            material: MATERIAL.with(Cell::get),
         };
         (result, work)
     }
@@ -540,7 +558,7 @@ pub(crate) mod forge {
     use ed25519_dalek::{Signer as _, SigningKey};
     use num_bigint::BigUint;
 
-    use super::{digest, hashed_key, hashed_user_id, hex, mpi};
+    use super::{digest, hashed_key, hashed_user_id, hex, mpi, padded_mpi};
     use crate::cert::{self, Certificate};
     use crate::hash::HashAlgorithm;
     use crate::key::PublicKey;
@@ -714,6 +732,22 @@ pub(crate) mod forge {
     /// written, or `None` if none can: its material is not integers, or no
     /// integer's length allows it.
     pub(crate) fn with_integers(signature: &[u8], encoding: Encoding) -> Option<Vec<u8>> {
+        rewritten(signature, |bits, octets| encoding.write(bits, octets))
+    }
+
+    /// The version 4 Signature packet `signature`, of RSA or of EdDSALegacy,
+    /// with every integer of its material padded: see [`padded_mpi`].
+    pub(crate) fn with_padded_integers(signature: &[u8]) -> Vec<u8> {
+        rewritten(signature, |_, octets| Some(padded_mpi(octets))).unwrap()
+    }
+
+    /// The Signature packet `signature` with each integer of its material,
+    /// of the bits and the octets `write` is given, as `write` writes it, or
+    /// as it was where that is `None`. `None` if none is written.
+    fn rewritten(
+        signature: &[u8],
+        write: impl Fn(usize, &[u8]) -> Option<Vec<u8>>,
+    ) -> Option<Vec<u8>> {
         let body = body_of(signature);
         let at = Layout::of(body).material;
         let count = match body[2] {
@@ -727,7 +761,7 @@ pub(crate) mod forge {
         for _ in 0..count {
             let bits = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
             let (octets, after) = rest[2..].split_at(bits.div_ceil(8));
-            match encoding.write(bits, octets) {
+            match write(bits, octets) {
                 Some(integer) => {
                     material.extend(integer);
                     written += 1;

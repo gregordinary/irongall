@@ -460,7 +460,10 @@ impl Signature {
 
     /// The signature's material.
     pub fn material(&self) -> SignatureMaterial<'_> {
-        let mut fields = Fields::of(self.body.get(self.material_start..).unwrap_or_default());
+        let octets = self.body.get(self.material_start..).unwrap_or_default();
+        #[cfg(test)]
+        crate::test_support::work::material(octets.len());
+        let mut fields = Fields::of(octets);
         // Read when the signature was, so this does not fail.
         read_material(
             &mut fields,

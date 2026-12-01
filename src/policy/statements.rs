@@ -280,9 +280,9 @@ impl<'a> Search<'a, '_> {
     ///
     /// Every part a signature is tried over is charged, and the only part
     /// passed over without a try is the one it was tried over where it was
-    /// placed, so the search does no work the bound does not count beyond a
-    /// step for each signature, however many signatures and parts there
-    /// are.
+    /// placed, so the search does no work the bound does not count beyond
+    /// reading each signature's material once, however many signatures and
+    /// parts there are.
     fn attribute(
         &mut self,
         checks: &mut PrimaryChecks<'a>,
@@ -291,9 +291,9 @@ impl<'a> Search<'a, '_> {
     ) -> Option<()> {
         for (statement, tried) in displaced {
             let signature = statement.0;
-            if !checks.may_have_made(signature) {
+            let Ok(candidate) = checks.candidate(signature) else {
                 continue;
-            }
+            };
             let kinds = statement_kinds(signature.signature_type()).unwrap_or_default();
             let over_user_ids = kinds.contains(&SubjectKind::UserId);
             let over_subkeys = !over_user_ids && kinds.contains(&SubjectKind::Subkey);
@@ -322,7 +322,7 @@ impl<'a> Search<'a, '_> {
             for (part, over) in candidates {
                 let cost = checks.cost(signature, over).saturating_add(TRY_OVERHEAD);
                 self.octets = self.octets.checked_sub(cost)?;
-                let Ok(claim) = checks.claim(signature, over) else {
+                let Ok(claim) = checks.claim(&candidate, over) else {
                     continue;
                 };
                 self.operations = self.operations.checked_sub(1)?;

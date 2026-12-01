@@ -205,6 +205,8 @@ impl PublicKey {
 
     /// The key's material.
     pub fn material(&self) -> KeyMaterial<'_> {
+        #[cfg(test)]
+        crate::test_support::work::material(self.body.len());
         // Read when the key was, so this does not fail.
         read(Fields::of(&self.body)).map_or(KeyMaterial::Opaque, |(.., material)| material)
     }

@@ -272,7 +272,7 @@ impl Signature {
     pub fn verify(&self, key: &PublicKey, subject: Subject<'_>) -> Result<(), VerifyError> {
         let mut verifier = Verifier::new(key);
         self.check_subject(subject.kind())?;
-        let value = self.check_key(key)?;
+        let value = self.check_key(&verifier, self.material())?;
         let context = self.context()?;
         self.check_hash_length()?;
         verifier.prepared()?;
@@ -333,9 +333,14 @@ impl Signature {
         }
     }
 
-    /// Checks that `key` can have made the signature, and reads its material
-    /// as the key's algorithm does: the key is of the signature's version
-    /// and public-key algorithm, and of an algorithm irongall verifies with.
+    /// Checks that `verifier`'s key can have made the signature, and takes
+    /// its `material`, read from it, as the key's algorithm does: the key is
+    /// of the signature's version and public-key algorithm, and of an
+    /// algorithm irongall verifies with.
+    ///
+    /// The material is the caller's to read, once, though it checks the
+    /// signature with many keys: a version 4 signature may write its integers
+    /// with leading zero octets, 8 KB of them each.
     ///
     /// # Errors
     ///
@@ -345,14 +350,18 @@ impl Signature {
     /// [`VerifyError::BadSignature`] if it does but cannot read the
     /// material, which the key then did not make: an EdDSALegacy signature
     /// whose integers are wider than Ed25519's.
-    fn check_key(&self, key: &PublicKey) -> Result<Value<'_>, VerifyError> {
-        if self.version != key.version() {
+    fn check_key<'s>(
+        &self,
+        verifier: &Verifier<'_>,
+        material: SignatureMaterial<'s>,
+    ) -> Result<Value<'s>, VerifyError> {
+        if self.version != verifier.key.version() {
             return Err(VerifyError::VersionMismatch);
         }
-        if self.public_key_algorithm != key.algorithm() {
+        if self.public_key_algorithm != verifier.key.algorithm() {
             return Err(VerifyError::AlgorithmMismatch);
         }
-        match (VerifyingKey::of(key)?, self.material()) {
+        match (verifier.material?, material) {
             (VerifyingKey::Rsa { .. }, SignatureMaterial::Rsa(value)) => Ok(Value::Rsa(value)),
             (VerifyingKey::Ed25519(_), SignatureMaterial::Ed25519(value)) => {
                 Ok(Value::Ed25519(value))
@@ -588,8 +597,8 @@ pub(crate) enum Prefix {
 /// once for each hash algorithm, and each check hashes only what follows it.
 /// The statements placed with one part are checked one after another, so for
 /// version 4 the part is hashed once for each hash algorithm too, however many
-/// statements are placed with it. The key is prepared for its arithmetic once,
-/// for every equation.
+/// statements are placed with it. The key's material is read once, and the
+/// key prepared for its arithmetic once, for every equation.
 #[derive(Debug)]
 pub(crate) struct PrimaryChecks<'k> {
     primary: Verifier<'k>,
@@ -625,16 +634,20 @@ impl<'k> PrimaryChecks<'k> {
         self.primary.key()
     }
 
-    /// Whether the primary key can have made `signature` over anything: it
+    /// `signature` as one the primary key can have made over something: it
     /// is of the key's version and public-key algorithm, of material
-    /// irongall reads, and over a hash irongall implements. Checking takes no
-    /// hashing.
-    pub(crate) fn may_have_made(&self, signature: &Signature) -> bool {
-        signature.check_key(self.primary.key()).is_ok()
-            && Context::new(signature.hash_algorithm).is_some()
+    /// irongall reads, and over a hash irongall implements. This reads the
+    /// signature's material, and takes no hashing.
+    pub(crate) fn candidate<'s>(
+        &self,
+        signature: &'s Signature,
+    ) -> Result<Candidate<'s>, VerifyError> {
+        let value = signature.check_key(&self.primary, signature.material())?;
+        Context::new(signature.hash_algorithm).ok_or(VerifyError::UnsupportedHash)?;
+        Ok(Candidate { signature, value })
     }
 
-    /// What is left of checking that the primary key made `signature` over
+    /// What is left of checking that the primary key made `candidate` over
     /// `over` once the signature's hash prefix is found to be that of the
     /// hash over `over`: its equation, which [`made`](Self::made) checks.
     ///
@@ -656,12 +669,15 @@ impl<'k> PrimaryChecks<'k> {
     /// whatever the prefix.
     pub(crate) fn claim<'s>(
         &mut self,
-        signature: &'s Signature,
+        candidate: &Candidate<'s>,
         over: Over<'k>,
     ) -> Result<Claim<'s>, VerifyError> {
-        let (value, digest) = self.digest(signature, over, false)?;
-        match signature.prefix_of(&digest) {
-            Prefix::Matches => Ok(Claim { value, digest }),
+        let digest = self.digest(candidate, over, false)?;
+        match candidate.signature.prefix_of(&digest) {
+            Prefix::Matches => Ok(Claim {
+                value: candidate.value,
+                digest,
+            }),
             Prefix::Differs => Err(VerifyError::HashPrefixMismatch),
         }
     }
@@ -687,8 +703,9 @@ impl<'k> PrimaryChecks<'k> {
         signature: &Signature,
         over: Over<'k>,
     ) -> Result<Prefix, VerifyError> {
-        let (value, digest) = self.digest(signature, over, true)?;
-        check_equation(self.primary.prepared()?, value, &digest)?;
+        let candidate = self.candidate(signature)?;
+        let digest = self.digest(&candidate, over, true)?;
+        check_equation(self.primary.prepared()?, candidate.value, &digest)?;
         Ok(signature.prefix_of(&digest))
     }
 
@@ -697,7 +714,8 @@ impl<'k> PrimaryChecks<'k> {
     /// its hash algorithm, and its hash, as a Signature Target subpacket
     /// holds them. `None` if the primary key cannot have made it.
     pub(crate) fn target(&mut self, signature: &Signature, over: Over<'k>) -> Option<Vec<u8>> {
-        let (_, digest) = self.digest(signature, over, true).ok()?;
+        let candidate = self.candidate(signature).ok()?;
+        let digest = self.digest(&candidate, over, true).ok()?;
         let algorithms = [
             signature.public_key_algorithm.number(),
             signature.hash_algorithm.number(),
@@ -705,22 +723,20 @@ impl<'k> PrimaryChecks<'k> {
         Some([&algorithms, digest.as_bytes()].concat())
     }
 
-    /// The material of `signature` as the primary key's algorithm reads it,
-    /// and the hash it would be made over were it over `over`, once the
-    /// primary key may have made it over a part of that kind. `placed` is
-    /// whether the part is the one the signature is placed with, whose
-    /// hashing a version 4 signature takes from
-    /// [`hashed_part`](Self::hashed_part).
-    fn digest<'s>(
+    /// The hash `candidate` would be made over were it over `over`, if it is
+    /// made over a part of that kind. `placed` is whether the part is the one
+    /// the signature is placed with, whose hashing a version 4 signature takes
+    /// from [`hashed_part`](Self::hashed_part).
+    fn digest(
         &mut self,
-        signature: &'s Signature,
+        candidate: &Candidate<'_>,
         over: Over<'k>,
         placed: bool,
-    ) -> Result<(Value<'s>, Digest), VerifyError> {
+    ) -> Result<Digest, VerifyError> {
+        let signature = candidate.signature;
         signature.check_subject(over.kind())?;
-        let value = signature.check_key(self.primary.key())?;
         let context = self.context(signature, over, placed)?;
-        Ok((value, signature.trailed(context)))
+        Ok(signature.trailed(context))
     }
 
     /// A context that has hashed the primary key and `over` as `signature`
@@ -766,7 +782,7 @@ impl<'k> PrimaryChecks<'k> {
     ) -> Result<(), VerifyError> {
         let over = Over::Subkey(subkey.key());
         signature.check_subject(over.kind())?;
-        let value = signature.check_key(subkey.key())?;
+        let value = signature.check_key(subkey, signature.material())?;
         signature.check_hash_length()?;
         let context = self.context(signature, over, true)?;
         signature.check_digest(subkey, value, &signature.trailed(context))
@@ -860,6 +876,15 @@ fn hold(hashed: &mut Hashed, algorithm: HashAlgorithm, context: &Context) {
     hashed.push((algorithm, context.clone()));
 }
 
+/// A signature a certificate's primary key can have made, with its material,
+/// read once however many parts it is checked over: see
+/// [`PrimaryChecks::candidate`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Candidate<'s> {
+    signature: &'s Signature,
+    value: Value<'s>,
+}
+
 /// A signature whose hash prefix is that of its hash over a part of a
 /// certificate, but whose equation is not yet checked: see
 /// [`PrimaryChecks::claim`].
@@ -915,24 +940,29 @@ fn check_equation(key: &PreparedKey, value: Value<'_>, digest: &Digest) -> Resul
     }
 }
 
-/// A key to verify signatures with, prepared for its arithmetic the first
-/// time an equation needs it, and once only, however many signatures are
-/// checked with it: an RSA key's modulus set up for Montgomery
-/// multiplication, which is close to the work of a verification with the
-/// key, or an Ed25519 key's point decoded.
+/// A key to verify signatures with, its material read once, and prepared for
+/// its arithmetic the first time an equation needs it, and once only, however
+/// many signatures are checked with it: an RSA key's modulus set up for
+/// Montgomery multiplication, which is close to the work of a verification
+/// with the key, or an Ed25519 key's point decoded.
 #[derive(Debug)]
 pub(crate) struct Verifier<'k> {
     key: &'k PublicKey,
+    /// The key's material, or the reason irongall does not verify with the
+    /// key. A version 4 key may write its integers with leading zero octets,
+    /// so reading them may be a pass over 16 KB.
+    material: Result<VerifyingKey<'k>, VerifyError>,
     /// The key prepared, or the reason irongall does not verify with it,
     /// once asked for.
     prepared: Option<Result<PreparedKey, VerifyError>>,
 }
 
 impl<'k> Verifier<'k> {
-    /// `key`, not yet prepared.
+    /// `key`, its material read, not yet prepared.
     pub(crate) fn new(key: &'k PublicKey) -> Verifier<'k> {
         Verifier {
             key,
+            material: VerifyingKey::of(key),
             prepared: None,
         }
     }
@@ -949,8 +979,11 @@ impl<'k> Verifier<'k> {
     /// The reason irongall does not verify with the key: one of the errors
     /// [`VerifyError::is_key_error`] names.
     fn prepared(&mut self) -> Result<&PreparedKey, VerifyError> {
-        let key = self.key;
-        match self.prepared.get_or_insert_with(|| PreparedKey::of(key)) {
+        let material = self.material;
+        let prepared = self
+            .prepared
+            .get_or_insert_with(|| material.and_then(PreparedKey::of));
+        match prepared {
             Ok(prepared) => Ok(prepared),
             Err(error) => Err(*error),
         }
@@ -966,11 +999,12 @@ enum PreparedKey {
 }
 
 impl PreparedKey {
-    /// `key` prepared, through the checks [`check_verifying_key`] makes.
-    fn of(key: &PublicKey) -> Result<PreparedKey, VerifyError> {
+    /// The key of `material` prepared, through the checks
+    /// [`VerifyingKey::check`] makes.
+    fn of(material: VerifyingKey<'_>) -> Result<PreparedKey, VerifyError> {
         #[cfg(test)]
         crate::test_support::work::prepared();
-        Ok(match VerifyingKey::of(key)? {
+        Ok(match material {
             VerifyingKey::Rsa { modulus, exponent } => {
                 PreparedKey::Rsa(rsa::PublicKey::new(modulus, exponent).map_err(rsa_failure)?)
             }
@@ -981,7 +1015,7 @@ impl PreparedKey {
 
 /// A key's material, as the algorithm irongall verifies the key's
 /// signatures with reads it.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum VerifyingKey<'a> {
     Rsa {
         modulus: &'a [u8],
@@ -1012,24 +1046,32 @@ impl<'a> VerifyingKey<'a> {
             _ => Err(VerifyError::UnsupportedAlgorithm),
         }
     }
+
+    /// Checks that the material is a key its algorithm's verification
+    /// accepts.
+    ///
+    /// Preparing the key checks the same, through the same checks. For an RSA
+    /// key this takes none of the arithmetic preparing it does; for an Ed25519
+    /// key it is the same, the point decoded.
+    fn check(self) -> Result<(), VerifyError> {
+        match self {
+            VerifyingKey::Rsa { modulus, exponent } => {
+                rsa::check_key(modulus, exponent).map_err(rsa_failure)?;
+            }
+            VerifyingKey::Ed25519(key) => ed25519::check_key(key)?,
+        }
+        Ok(())
+    }
 }
 
 /// Checks that irongall verifies signatures with `key`: that the key is of
 /// an algorithm irongall verifies with, and its material a key that
-/// algorithm's verification accepts.
+/// algorithm's verification accepts ([`VerifyingKey::check`]).
 ///
 /// A key that fails verifies no signature, whatever its material, and the
-/// error is one of those [`VerifyError::is_key_error`] names. Preparing a key
-/// to verify with checks the same, through the same checks. This check
-/// prepares nothing, so it costs little more than reading the key's material.
+/// error is one of those [`VerifyError::is_key_error`] names.
 pub(crate) fn check_verifying_key(key: &PublicKey) -> Result<(), VerifyError> {
-    match VerifyingKey::of(key)? {
-        VerifyingKey::Rsa { modulus, exponent } => {
-            rsa::check_key(modulus, exponent).map_err(rsa_failure)?;
-        }
-        VerifyingKey::Ed25519(key) => ed25519::check_key(key)?,
-    }
-    Ok(())
+    VerifyingKey::of(key)?.check()
 }
 
 /// A document being hashed for a signature, in pieces: what
@@ -1114,7 +1156,9 @@ impl<'a> DocumentHash<'a> {
     /// document's hashes are finished.
     pub fn verify(&self, key: &PublicKey) -> Result<(), VerifyError> {
         let mut verifier = Verifier::new(key);
-        let value = self.signature.check_key(key)?;
+        let value = self
+            .signature
+            .check_key(&verifier, self.signature.material())?;
         self.signature.check_hash_length()?;
         verifier.prepared()?;
         self.check_encoding()?;
@@ -1133,6 +1177,7 @@ impl<'a> DocumentHash<'a> {
     pub(crate) fn checks<'h>(&'h self) -> DocumentChecks<'h, 'a> {
         DocumentChecks {
             hash: self,
+            material: self.signature.material(),
             digests: None,
         }
     }
@@ -1151,11 +1196,14 @@ impl<'a> DocumentHash<'a> {
 /// Finishing a hash hashes the signature's own hashed fields, which a
 /// version 6 signature may make as long as its packet, so they are finished
 /// once, when the first key that may have made the signature is checked,
-/// rather than once for each key. The [`DocumentHash`] itself is left as it
-/// was, and may be hashed further.
+/// rather than once for each key. Its material, whose integers a version 4
+/// signature may write with 8 KB of leading zero octets each, is read once
+/// too. The [`DocumentHash`] itself is left as it was, and may be hashed
+/// further.
 #[derive(Debug)]
 pub(crate) struct DocumentChecks<'h, 'a> {
     hash: &'h DocumentHash<'a>,
+    material: SignatureMaterial<'a>,
     digests: Option<Digests>,
 }
 
@@ -1169,24 +1217,26 @@ impl DocumentChecks<'_, '_> {
     ///
     /// The key is prepared only once the signature's hash prefix is found to
     /// be the document's, since a signature that names no issuer is tried
-    /// with every key of a keyring. Where it is not, a key irongall does not
-    /// verify with is reported as one only if the signature names it among
-    /// its issuers, as `named` says, since it is of no account otherwise.
+    /// with every key of a keyring. Where it is not, a key the signature names
+    /// among its issuers, as `named` says, is checked to be one irongall
+    /// verifies with ([`VerifyingKey::check`]), to be reported if it is not;
+    /// another is of no account.
     pub(crate) fn made_by(&mut self, key: &PublicKey, named: bool) -> Result<(), VerifyError> {
         let hash = self.hash;
         let signature = hash.signature;
-        let value = signature.check_key(key)?;
+        let mut verifier = Verifier::new(key);
+        let value = signature.check_key(&verifier, self.material)?;
         let digests = self.digests.get_or_insert_with(|| hash.digests());
         if digests
             .iter()
             .all(|digest| signature.prefix_of(digest) == Prefix::Differs)
         {
             if named {
-                check_verifying_key(key)?;
+                verifier.material?.check()?;
             }
             return Err(VerifyError::HashPrefixMismatch);
         }
-        signature.check_digests(&mut Verifier::new(key), value, digests)
+        signature.check_digests(&mut verifier, value, digests)
     }
 }
 

@@ -889,7 +889,8 @@ fn made_by<'k>(
     signature: &Signature,
     over: Over<'k>,
 ) -> Result<(), VerifyError> {
-    let claim = checks.claim(signature, over)?;
+    let candidate = checks.candidate(signature)?;
+    let claim = checks.claim(&candidate, over)?;
     checks.made(&claim)
 }
 
@@ -983,7 +984,7 @@ fn a_primary_keys_statements_are_checked_as_verify_checks_them() {
         let mut verified = 0;
         for (statement, over_part) in &statements {
             let signature = forge::read(statement);
-            assert!(shared.may_have_made(&signature));
+            assert!(shared.candidate(&signature).is_ok());
             for (part, (over, subject)) in parts.into_iter().enumerate() {
                 // `verify` refuses a hash too short before it hashes the
                 // subject, and the check of who made it does not.
@@ -1053,7 +1054,7 @@ fn a_primary_keys_statements_are_checked_as_verify_checks_them() {
                 .over_key(primary),
         );
         assert_eq!(
-            shared.may_have_made(&foreign),
+            shared.candidate(&foreign).is_ok(),
             primary.public().algorithm() == other.public().algorithm()
         );
         assert_eq!(

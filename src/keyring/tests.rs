@@ -552,6 +552,64 @@ fn the_work_of_trying_a_signature_does_not_multiply() {
     );
 }
 
+/// A version 4 signature may write its integers with leading zero octets, 8 KB
+/// of them each, and reading one passes over them. A signature that names no
+/// issuer is tried with every key, and its material is read once for all of
+/// them, as each key's is for the signature: neither is multiplied by the
+/// other.
+#[test]
+fn a_signatures_material_is_read_once_however_many_keys_it_is_tried_with() {
+    let rsa = |at: u32| Key::rsa(Version::V4, CREATED + at);
+    let ed25519 = |at: u32| Key::ed25519(2, Version::V4, CREATED + at);
+    let keys: [&dyn Fn(u32) -> Key; 2] = [&rsa, &ed25519];
+    for key in keys {
+        let primary = key(0);
+        let keyring = |subkeys: u32| {
+            let mut packets = vec![
+                primary.primary(),
+                primary
+                    .sign(SignatureType::DIRECT_KEY, CREATED)
+                    .key_flags(0x03)
+                    .over_key(&primary),
+            ];
+            packets.extend((1..=subkeys).map(|at| key(at).subkey()));
+            let parts: Vec<&[u8]> = packets.iter().map(Vec::as_slice).collect();
+            Keyring::new([forge::certificate(&parts)])
+        };
+        let signature = |over: &[u8]| {
+            forge::read(&forge::with_padded_integers(
+                &primary
+                    .sign(SignatureType::BINARY, SIGNED)
+                    .bare()
+                    .hashed(
+                        SubpacketType::SIGNATURE_CREATION_TIME,
+                        &SIGNED.to_be_bytes(),
+                    )
+                    .over_document(over),
+            ))
+        };
+        let body = primary.public().body().len() as u64;
+        let read = |subkeys: u32| {
+            let keyring = keyring(subkeys);
+            let other = signature(b"another document");
+            let (verdict, work) = work::of(|| verify(&keyring, core::slice::from_ref(&other)));
+            assert_eq!(verdict.unwrap_err().reason(), Reason::Unverified);
+            work.material
+        };
+        let alone = read(0);
+        assert!(alone > 8192, "{alone}");
+        assert!(alone < 2 * 8192 + 100 + body, "{alone}");
+        for subkeys in [1, 64] {
+            assert_eq!(read(subkeys), alone + u64::from(subkeys) * body);
+        }
+        // Padded, it still verifies over its document.
+        assert_eq!(
+            verify(&keyring(64), &[signature(DOCUMENT)]),
+            Ok(primary.public().fingerprint())
+        );
+    }
+}
+
 /// One signing subkey may be bound by any number of certificates, and a
 /// signature by it that the policy refuses is judged by each. What the policy
 /// asks of the signature itself is read once, so the subpackets it carries

@@ -1813,31 +1813,38 @@ fn an_unverifiable_primary_key_is_refused_before_its_statements_are_hashed() {
     );
 }
 
-/// A version 4 key may write its integers with leading zero octets, so a
-/// subkey irongall verifies with may be over 16 KB long. Checked where they
-/// are placed, the statements over it hash it once for their hash
-/// algorithm, not once each.
-#[test]
-fn a_long_subkey_is_hashed_once_for_the_statements_over_it() {
-    let primary = ed25519(1);
-    let rsa = Key::rsa(Version::V4, CREATED);
+/// The version 4 RSA test key, created at `created`, its integers written
+/// with as many leading zero octets as their lengths can state, 65535 bits:
+/// over 16 KB long.
+fn padded_rsa(created: u32) -> Key {
+    let rsa = Key::rsa(Version::V4, created);
     let KeyMaterial::Rsa { modulus, exponent } = rsa.public().material() else {
         panic!("an RSA key");
     };
-    // 65535 bits, the most a length can state.
     let padded = |value: &[u8]| [&[0xFF, 0xFF][..], &vec![0; 8192 - value.len()], value].concat();
     let body = [
         &[4][..],
-        &CREATED.to_be_bytes(),
+        &created.to_be_bytes(),
         &[1],
         &padded(modulus),
         &padded(exponent),
     ]
     .concat();
-    let subkey = Key::with_body(&rsa, &body);
+    let key = Key::with_body(&rsa, &body);
+    assert!(key.public().body().len() > 16_000);
+    assert!(Policy::new().accepts_key(key.public()));
+    key
+}
+
+/// A version 4 key may write its integers with leading zero octets, so a
+/// subkey irongall verifies with may be over 16 KB long. Checked where they
+/// are placed, the statements over it hash it once for their hash
+/// algorithm, not once each, and the back-signature hashes neither key again.
+#[test]
+fn a_long_subkey_is_hashed_once_for_the_statements_over_it() {
+    let primary = ed25519(1);
+    let subkey = padded_rsa(CREATED);
     let length = subkey.public().body().len();
-    assert!(length > 16_000);
-    assert!(Policy::new().accepts_key(subkey.public()));
     let mut packets = vec![
         primary.primary(),
         forge::user_id(USER_ID),
@@ -1851,10 +1858,77 @@ fn a_long_subkey_is_hashed_once_for_the_statements_over_it() {
     let certificate = forge::certificate(&packets);
     let (judged, work) = work::of(|| standings(&certificate, NOW));
     assert_eq!(judged[1], Ok(window(CREATED, None)));
-    // Once for the bindings, and once for the governing binding's
+    // Each binding, the certification, and the governing binding's
     // back-signature, which the subkey made.
     assert_eq!(work.operations, 52);
-    assert!(work.hashed < 3 * length as u64, "{work:?}");
+    assert!(work.hashed < 2 * length as u64, "{work:?}");
+}
+
+/// A binding embeds as many back-signatures as its areas hold, in its
+/// unhashed area any that whoever handles the certificate adds, and each is
+/// made over both keys. The two are hashed once for each hash algorithm, not
+/// once for each back-signature, however long they are and however many
+/// governing bindings embed them.
+#[test]
+fn the_back_signatures_of_a_subkey_hash_its_keys_once() {
+    let primary = padded_rsa(CREATED);
+    let subkey = padded_rsa(CREATED + 1);
+    let keys = (primary.public().body().len() + subkey.public().body().len()) as u64;
+    // The shortest RSA signature: a creation time, and an integer of zero.
+    let forged = |hash: HashAlgorithm, prefix: [u8; 2]| {
+        let mut body = vec![4, 0x19, 1, hash.number(), 0, 6, 5, 2];
+        body.extend((CREATED + 2).to_be_bytes());
+        body.extend([0, 0, prefix[0], prefix[1], 0, 0]);
+        assert_eq!(body.len(), 18);
+        body
+    };
+    // Signatures that are no one's over `count` distinct prefixes, then the
+    // subkey's own.
+    let binding = |count: u16| {
+        let mut signing = primary
+            .sign(SignatureType::SUBKEY_BINDING, CREATED + DAY)
+            .key_flags(SIGN);
+        for at in 0..count {
+            let hash = match at % 2 {
+                0 => HashAlgorithm::SHA256,
+                _ => HashAlgorithm::SHA512,
+            };
+            signing = signing.unhashed(
+                SubpacketType::EMBEDDED_SIGNATURE,
+                &forged(hash, at.to_be_bytes()),
+            );
+        }
+        signing
+            .embed(&back_signature(&primary, &subkey, CREATED + DAY))
+            .over_subkey(&primary, &subkey)
+    };
+    let judged = |bindings: &[Vec<u8>]| {
+        let certificate = forge::certificate(&[
+            &primary.primary(),
+            &forge::user_id(USER_ID),
+            &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
+            &subkey.subkey(),
+            &bindings.concat(),
+        ]);
+        let (judged, work) = work::of(|| standings(&certificate, NOW));
+        assert_eq!(judged[1], Ok(window(CREATED + 1, None)));
+        work
+    };
+    let alone = judged(&[binding(0)]);
+    assert!(alone.hashed < 2 * keys, "{alone:?}");
+    // Two hash algorithms, so the keys twice; then each back-signature's
+    // twelve octets of hashed fields and six of trailer.
+    let many = judged(&[binding(1000)]);
+    assert_eq!(many.hashed, alone.hashed + keys + 2 * 3 + 1000 * 18);
+    // As many governing bindings, the same but for what nothing covers.
+    let bindings: Vec<Vec<u8>> = (1000..1010).map(binding).collect();
+    let tied = judged(&bindings);
+    let added = (1000..1010).map(|count| count * 18).sum::<u64>() + 10 * 400;
+    assert!(tied.hashed < alone.hashed + keys + added, "{tied:?}");
+    // No more equations than there are signatures.
+    let signatures = (1000..1010).sum::<u64>() + 10 + 10 + 1;
+    assert!(tied.operations <= signatures, "{tied:?}");
+    assert_eq!(tied.prepared, 2);
 }
 
 /// Judging a certificate prepares its primary key for the arithmetic of

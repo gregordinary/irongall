@@ -244,7 +244,7 @@ use crate::hash::HashAlgorithm;
 use crate::key::{KeyMaterial, PublicKey};
 use crate::packet::Version;
 use crate::signature::{
-    self, Over, PrimaryChecks, Signature, SignatureType, Subject, SubpacketType, Verifier,
+    self, Over, PrimaryChecks, Signature, SignatureType, SubpacketType, Verifier,
 };
 use statements::{Statement, Statements};
 
@@ -802,8 +802,8 @@ impl<'a> Authority<'a> {
     /// operation for each signature the certificate holds, over the part it
     /// is placed with, two for a certification revocation that follows a
     /// user ID, which may be over the user ID or over the primary key alone,
-    /// and one for each back-signature in a governing subkey binding. The
-    /// search for what the signatures that are not over the part they are
+    /// and one for each back-signature embedded in a governing subkey
+    /// binding, with the subkey. The search for what the signatures that are not over the part they are
     /// placed with are over adds at most one more for each signature, and
     /// hashes at most 128 octets for each octet of them (see the [module
     /// documentation](self)).
@@ -824,11 +824,14 @@ impl<'a> Authority<'a> {
     /// with an RSA key's width and exponent: about 11 seconds under a 4096-bit
     /// key and 45 under an 8192-bit key, with the exponent 65537, and about
     /// 2.5 minutes under an 8192-bit key with the largest exponent irongall
-    /// accepts, 2^33 - 1. It can also hold user IDs
-    /// added without a signature until the search exceeds its bound, and
-    /// grant nothing. [`Keyring::verify`](crate::keyring::Keyring::verify)
-    /// judges a certificate only once one of its keys has made a signature
-    /// on the document.
+    /// accepts, 2^33 - 1. A back-signature, which anyone can add to a
+    /// binding's unhashed area, costs one operation with its subkey: a third
+    /// of what a signature as short costs with a primary key of the subkey's
+    /// algorithm and width. Such a certificate can also hold user IDs added
+    /// without a signature until the search exceeds its bound, and grant
+    /// nothing. [`Keyring::verify`](crate::keyring::Keyring::verify) judges a
+    /// certificate only once one of its keys has made a signature on the
+    /// document.
     pub fn new(certificate: &'a Certificate, policy: &Policy, now: u64) -> Authority<'a> {
         // No statement verifies with a primary key irongall does not verify
         // with, so none can be found, revocations included, and the
@@ -855,7 +858,7 @@ impl<'a> Authority<'a> {
             |(subkey, statements)| {
                 anchor.and_then(|lapse| {
                     subkey_standing(
-                        certificate,
+                        &mut checks,
                         subkey,
                         statements.as_deref(),
                         policy,
@@ -1387,18 +1390,17 @@ fn primary_may_sign(version: Version, governing: &Governing<'_>) -> Result<(), R
 
 /// The window in which `subkey`'s signatures are accepted, given that its
 /// primary key's authority lapses at `lapse`, or the reason none are.
-/// `statements` are the primary key's statements over the subkey, or `None`
-/// if the policy refuses the subkey, over which none is verified (see
-/// [`Statements::of`]).
-fn subkey_standing(
-    certificate: &Certificate,
-    subkey: &Subkey,
+/// `checks` is the primary key's, and `statements` those it made over the
+/// subkey, or `None` if the policy refuses the subkey, over which none is
+/// verified (see [`Statements::of`]).
+fn subkey_standing<'a>(
+    checks: &mut PrimaryChecks<'a>,
+    subkey: &'a Subkey,
     statements: Option<&[Statement<'_>]>,
     policy: &Policy,
     now: u64,
     lapse: Option<u64>,
 ) -> Result<Window, Reason> {
-    let primary = certificate.primary();
     let key = subkey.key();
     let Some(statements) = statements else {
         return Err(Reason::WeakSubkey);
@@ -1413,7 +1415,7 @@ fn subkey_standing(
     }
     // A signature claiming to predate either key it speaks about cannot have
     // been made when it says.
-    let created = primary.creation_time().max(key.creation_time());
+    let created = checks.key().creation_time().max(key.creation_time());
     let made = u64::from(created)..=policy.horizon(now);
     let bindings = newest(
         of_type(statements, |signature_type| {
@@ -1446,7 +1448,7 @@ fn subkey_standing(
     let mut expires = lapse;
     let mut subkey = Verifier::new(key);
     for (binding, _) in bindings {
-        let consent = back_signature_lapse(binding, primary, &mut subkey, &made, policy)?;
+        let consent = back_signature_lapse(binding, checks, &mut subkey, &made, policy)?;
         expires = earliest([
             expires,
             key_expires(key.creation_time(), binding),
@@ -1478,17 +1480,13 @@ fn subkey_standing(
 /// its hashed area, so a binding whose back-signature in the unhashed area
 /// states one is refused rather than bounded by it (see [the
 /// back-signature's expiration](self#a-back-signatures-expiration)).
-fn back_signature_lapse(
+fn back_signature_lapse<'a>(
     binding: &Signature,
-    primary: &PublicKey,
-    subkey: &mut Verifier<'_>,
+    checks: &mut PrimaryChecks<'a>,
+    subkey: &mut Verifier<'a>,
     made: &RangeInclusive<u64>,
     policy: &Policy,
 ) -> Result<Option<u64>, Reason> {
-    let subject = Subject::Subkey {
-        primary,
-        subkey: subkey.key(),
-    };
     // A back-signature only grants, so unlike a certificate's other
     // statements, it counts only if it verifies outright.
     let mut counts = |back: &&Signature| {
@@ -1496,7 +1494,7 @@ fn back_signature_lapse(
             && made.contains(&u64::from(back.creation_time()))
             && back.is_exportable()
             && policy.accepts_hash_of(back)
-            && back.verify_with(subkey, subject).is_ok()
+            && checks.consented(back, subkey).is_ok()
     };
     let (covered, uncovered) = binding.embedded_by_area();
     let mut counted = false;

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use alloc::{format, vec};
 
 use super::{
-    LineEndings, Over, Prefix, PrimaryChecks, Subject, SubjectKind, VerifyError, kinds,
+    LineEndings, Over, Prefix, PrimaryChecks, Subject, SubjectKind, Verifier, VerifyError, kinds,
     statement_kinds,
 };
 use crate::cert::{self, Certificate};
@@ -1067,4 +1067,65 @@ fn a_primary_keys_statements_are_checked_as_verify_checks_them() {
         );
     }
     assert_eq!(cases, 3 * 18 * 5);
+}
+
+/// A back-signature checked through the primary key's checks is answered as
+/// `verify` answers it, over the subkey it is over and over another, by the
+/// subkey that made it and by another, whatever was checked before it.
+#[test]
+fn a_back_signature_is_checked_as_verify_checks_it() {
+    let created = 1_700_000_000;
+    let mut verified = 0;
+    for version in [Version::V4, Version::V6] {
+        let primaries = [
+            forge::Key::rsa(version, created),
+            forge::Key::ed25519(1, version, created),
+        ];
+        let subkeys = [
+            forge::Key::ed25519(2, version, created),
+            forge::Key::ed25519(3, version, created),
+            forge::Key::rsa(version, created + 1),
+        ];
+        for primary in &primaries {
+            let mut checks = PrimaryChecks::new(primary.public());
+            for maker in &subkeys {
+                let mut made = Vec::new();
+                for over in &subkeys {
+                    for hash in [
+                        HashAlgorithm::SHA224,
+                        HashAlgorithm::SHA256,
+                        HashAlgorithm::SHA512,
+                    ] {
+                        for signature_type in [
+                            SignatureType::PRIMARY_KEY_BINDING,
+                            SignatureType::SUBKEY_BINDING,
+                            SignatureType::POSITIVE_CERTIFICATION,
+                        ] {
+                            let packet = maker
+                                .sign(signature_type, created + 2)
+                                .hash(hash)
+                                .over_subkey(primary, over);
+                            made.push(forge::read(&forge::with_prefix_inverted(&packet)));
+                            made.push(forge::read(&packet));
+                        }
+                    }
+                }
+                for checked in &subkeys {
+                    let mut verifier = Verifier::new(checked.public());
+                    let subject = Subject::Subkey {
+                        primary: primary.public(),
+                        subkey: checked.public(),
+                    };
+                    for signature in &made {
+                        let expected = signature.verify(checked.public(), subject);
+                        assert_eq!(checks.consented(signature, &mut verifier), expected);
+                        verified += usize::from(expected.is_ok());
+                    }
+                }
+            }
+        }
+    }
+    // By its maker, over the maker: two types, three hashes, but two for an
+    // Ed25519 subkey.
+    assert_eq!(verified, 2 * 2 * 2 * (2 + 2 + 3));
 }

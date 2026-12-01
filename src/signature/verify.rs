@@ -260,23 +260,14 @@ impl Signature {
     ///    [`VerifyError::HashPrefixMismatch`] or
     ///    [`VerifyError::BadSignature`].
     pub fn verify(&self, key: &PublicKey, subject: Subject<'_>) -> Result<(), VerifyError> {
-        self.verify_with(&mut Verifier::new(key), subject)
-    }
-
-    /// [`verify`](Self::verify), with a key that may already be prepared,
-    /// and stays prepared for the next signature checked with it.
-    pub(crate) fn verify_with(
-        &self,
-        verifier: &mut Verifier<'_>,
-        subject: Subject<'_>,
-    ) -> Result<(), VerifyError> {
+        let mut verifier = Verifier::new(key);
         self.check_subject(subject.kind())?;
-        let value = self.check_key(verifier.key())?;
+        let value = self.check_key(key)?;
         let context = self.context()?;
         self.check_hash_length()?;
         verifier.prepared()?;
         let digests = self.digests(context, subject)?;
-        self.check_digests(verifier, value, &digests)
+        self.check_digests(&mut verifier, value, &digests)
     }
 
     /// Whether the signature's hash is shorter than its public-key algorithm
@@ -538,7 +529,9 @@ impl Over<'_> {
         match (self, other) {
             (Over::Key, Over::Key) => true,
             (Over::UserId(user_id), Over::UserId(other)) => user_id == other,
-            (Over::Subkey(subkey), Over::Subkey(other)) => subkey.body() == other.body(),
+            (Over::Subkey(subkey), Over::Subkey(other)) => {
+                core::ptr::eq(subkey, other) || subkey.body() == other.body()
+            }
             _ => false,
         }
     }
@@ -617,6 +610,11 @@ impl<'k> PrimaryChecks<'k> {
             hashed: Vec::new(),
             part: None,
         }
+    }
+
+    /// The primary key.
+    pub(crate) fn key(&self) -> &'k PublicKey {
+        self.primary.key()
     }
 
     /// Whether the primary key can have made `signature` over anything: it
@@ -712,10 +710,22 @@ impl<'k> PrimaryChecks<'k> {
         placed: bool,
     ) -> Result<(Value<'s>, Digest), VerifyError> {
         signature.check_subject(over.kind())?;
-        let primary = self.primary.key();
-        let value = signature.check_key(primary)?;
+        let value = signature.check_key(self.primary.key())?;
+        let context = self.context(signature, over, placed)?;
+        Ok((value, signature.trailed(context)))
+    }
+
+    /// A context that has hashed the primary key and `over` as `signature`
+    /// frames them, and for version 6, its salt before them. `placed` is as
+    /// for [`digest`](Self::digest).
+    fn context(
+        &mut self,
+        signature: &Signature,
+        over: Over<'k>,
+        placed: bool,
+    ) -> Result<Context, VerifyError> {
         let algorithm = signature.hash_algorithm;
-        let context = match (signature.version, over) {
+        Ok(match (signature.version, over) {
             (Version::V4, Over::Key) => self.hashed_primary(algorithm)?,
             (Version::V4, _) if placed => self.hashed_part(algorithm, over)?,
             (Version::V4, _) => {
@@ -725,12 +735,33 @@ impl<'k> PrimaryChecks<'k> {
             }
             (Version::V6, _) => {
                 let mut context = signature.context()?;
-                signature.hash_key(&mut context, primary)?;
+                signature.hash_key(&mut context, self.primary.key())?;
                 over.hash(Version::V6, &mut context)?;
                 context
             }
-        };
-        Ok((value, signature.trailed(context)))
+        })
+    }
+
+    /// Checks that `subkey` made `signature`, a back-signature over the
+    /// primary key and itself, as [`Signature::verify`] does over the subject
+    /// the two keys make. The subkey stays prepared for the next.
+    ///
+    /// A binding may embed as many back-signatures as its areas hold, and
+    /// anyone can add to its unhashed area, so for version 4 the two keys are
+    /// hashed once for each hash algorithm, as
+    /// [`made_by_equation`](Self::made_by_equation) hashes them: each may be
+    /// 16 KB long, and a back-signature 18 octets.
+    pub(crate) fn consented(
+        &mut self,
+        signature: &Signature,
+        subkey: &mut Verifier<'k>,
+    ) -> Result<(), VerifyError> {
+        let over = Over::Subkey(subkey.key());
+        signature.check_subject(over.kind())?;
+        let value = signature.check_key(subkey.key())?;
+        signature.check_hash_length()?;
+        let context = self.context(signature, over, true)?;
+        signature.check_digest(subkey, value, &signature.trailed(context))
     }
 
     /// How many octets [`claim`](Self::claim) hashes checking

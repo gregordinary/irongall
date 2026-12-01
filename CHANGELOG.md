@@ -98,6 +98,11 @@ public API changes, since a verifier's verdicts are part of its contract.
   older certification lifted the restriction a newer one stated. One that
   names none of the self-signatures over its object refuses the certificate,
   as `Reason::UnhonoredSelfSignature`.
+- Judging a version 4 certificate hashes the primary key and a subkey once
+  for each hash algorithm of the back-signatures the subkey's governing
+  bindings embed, rather than once for each back-signature. Each key may be
+  over 16 KB long, so judging a certificate that held such keys could hash
+  1,640 octets for each octet of the back-signatures.
 
 ## [0.2.0] - 2026-11-13
 

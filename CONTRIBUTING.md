@@ -29,6 +29,8 @@ cargo test
 
 The library has no dependencies. The tests compare it against established
 implementations, which are dev-dependencies and never reach the library.
+`.cargo/config.toml` selects how one of them is built, so run cargo within
+the repository.
 
 ## Before opening a pull request
 

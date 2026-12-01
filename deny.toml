@@ -27,9 +27,10 @@ allow = [
 ]
 
 # The RUSTSEC advisory gate: fails on a known advisory against any crate in the
-# graph. The two ignored concern secret keys, and reach only the differential
-# tests, through rPGP: the keys they sign with are generated for the test
-# from a fixed seed and are public in effect.
+# graph. Two of those ignored concern secret keys, and reach only the
+# differential tests, through rPGP: the keys they sign with are generated for
+# the test from a fixed seed and are public in effect. The third concerns a
+# backend that is not built.
 [advisories]
 ignore = [
     # Marvin Attack: recovering an RSA private key from the timing of its
@@ -39,6 +40,12 @@ ignore = [
     # through rPGP's elliptic-curve support. Fixed only in a line rPGP does
     # not use yet.
     { id = "RUSTSEC-2026-0387", reason = "test-only; every secret is generated for the test" },
+    # Wrong results from `curve25519-dalek`'s AVX-512 backend, which a nightly
+    # compiler selects on a processor that has the instructions.
+    # `.cargo/config.toml` selects another backend, for every toolchain, and
+    # the differential tests and fuzz target do not compile without it. Fixed
+    # only in a line rPGP does not use yet.
+    { id = "RUSTSEC-2026-0620", reason = "the affected backend is not built; see .cargo/config.toml" },
 ]
 
 # Where dependencies may come from: crates.io only. A dependency from a git

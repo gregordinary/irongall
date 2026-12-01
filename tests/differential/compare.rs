@@ -32,6 +32,21 @@ use pgp::types::{
 };
 use rsa::traits::PublicKeyParts as _;
 
+// The curve arithmetic under rPGP is a reference only where it computes
+// rightly, which the backend `.cargo/config.toml` selects does under every
+// toolchain, and the one a nightly compiler would otherwise select may not
+// (RUSTSEC-2026-0620).
+const _: () = {
+    const BACKEND: &str = match option_env!("CARGO_CFG_CURVE25519_DALEK_BACKEND") {
+        Some(backend) => backend,
+        None => "",
+    };
+    assert!(
+        matches!(BACKEND.as_bytes(), b"serial"),
+        "run cargo within the repository, so that it reads .cargo/config.toml"
+    );
+};
+
 /// A difference between irongall and rPGP that no [`Divergence`] explains.
 #[derive(Debug)]
 pub(crate) struct Disagreement(String);

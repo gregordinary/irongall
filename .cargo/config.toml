@@ -1,0 +1,13 @@
+# Cargo's settings for this repository.
+
+# The curve arithmetic the Ed25519 tests and the differential fuzz target
+# compare against computes wrongly on some points when a nightly compiler
+# builds it for a processor with AVX-512 (RUSTSEC-2026-0620), and the line
+# rPGP uses has no fixed release. Its build script reads the backend to build
+# from this variable, so the one with no vector code is built, by every
+# toolchain: a reference is worth what its verdicts are.
+#
+# An environment variable rather than `rustflags`, which `cargo fuzz`
+# replaces with its own.
+[env]
+CARGO_CFG_CURVE25519_DALEK_BACKEND = "serial"

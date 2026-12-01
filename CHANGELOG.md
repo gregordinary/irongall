@@ -9,6 +9,14 @@ caller must act on is prefixed **Breaking.**
 A change to what irongall accepts is recorded even when no signature of the
 public API changes, since a verifier's verdicts are part of its contract.
 
+## [Unreleased]
+
+### Fixed
+
+- SHA-384 and SHA-512 count their input past 2^64 octets, as the 128-bit
+  length their padding ends with requires. Earlier releases counted it
+  modulo 2^64, which no input reaches.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added

@@ -7,7 +7,8 @@ use sha2::Digest as _;
 
 use super::sha3::{ROTATIONS, ROUND_CONSTANTS};
 use super::{
-    Context, HashAlgorithm, HashFunction, Sha1, Sha3_256, Sha3_512, Sha224, Sha256, Sha384, Sha512,
+    BlockBuffer, Context, HashAlgorithm, HashFunction, Sha1, Sha3_256, Sha3_512, Sha224, Sha256,
+    Sha384, Sha512,
 };
 use crate::test_support::{Rng, hex, vector};
 
@@ -256,6 +257,44 @@ fn clones() {
     clones_are_independent::<Sha512>();
     clones_are_independent::<Sha3_256>();
     clones_are_independent::<Sha3_512>();
+}
+
+/// The padding's length is the input's in bits, as wide as the function's
+/// length field: 128 bits for SHA-384 and SHA-512, and the low 64 for SHA-1
+/// and SHA2-256. The count is set short of 2^64 octets, since no test can
+/// pass that many, and carried past it.
+#[test]
+fn the_padding_counts_past_2_to_64_octets() {
+    /// The blocks `finish` passes on, `taken` octets in, after `more`.
+    fn padded<const N: usize, const L: usize>(taken: u128, more: &[u8]) -> Vec<[u8; N]> {
+        let mut buffer = BlockBuffer::<N>::new();
+        // A whole number of blocks, so none of the octets counted is held.
+        assert_eq!(taken % N as u128, 0);
+        buffer.length = taken;
+        let mut blocks = Vec::new();
+        buffer.update(more, |block| blocks.push(*block));
+        buffer.finish::<L>(|block| blocks.push(*block));
+        blocks
+    }
+    let end = 1_u128 << 64;
+    for (taken, more, octets) in [
+        (0, &b"abc"[..], 3),
+        (end - 128, &[0x5A; 127], end - 1),
+        (end - 128, &[0x5A; 128], end),
+        (end - 128, &[0x5A; 300], end + 172),
+        (end, b"abc", end + 3),
+        ((1 << 124) - 128, &[0x5A; 128], 1 << 124),
+    ] {
+        let bits = octets * 8;
+        let wide = padded::<128, 16>(taken, more);
+        assert_eq!(wide.last().unwrap()[112..], bits.to_be_bytes(), "{octets}");
+        let narrow = padded::<64, 8>(taken, more);
+        assert_eq!(
+            narrow.last().unwrap()[56..],
+            (bits as u64).to_be_bytes(),
+            "{octets}"
+        );
+    }
 }
 
 #[test]

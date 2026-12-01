@@ -439,9 +439,10 @@ struct BlockBuffer<const N: usize> {
     block: [u8; N],
     /// How many leading bytes of `block` hold input. Always less than `N`.
     filled: usize,
-    /// How many bytes it has taken in all, modulo 2^64, which the SHA-1 and
-    /// SHA-2 padding ends with. No input reaches 2^64 bytes.
-    length: u64,
+    /// How many bytes it has taken in all, modulo 2^128, which the SHA-1 and
+    /// SHA-2 padding ends with, in bits. Every length SHA-384 and SHA-512 are
+    /// defined over, those below 2^128 bits, is counted exactly.
+    length: u128,
 }
 
 impl<const N: usize> BlockBuffer<N> {
@@ -456,7 +457,7 @@ impl<const N: usize> BlockBuffer<N> {
     /// Takes `data`, passing each block it completes to `compress`.
     fn update(&mut self, data: &[u8], mut compress: impl FnMut(&[u8; N])) {
         // A `usize` is at most 64 bits wide on every target.
-        let taken = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        let taken = u128::try_from(data.len()).unwrap_or(u128::MAX);
         self.length = self.length.wrapping_add(taken);
         let mut data = data;
         if self.filled != 0 {
@@ -490,7 +491,7 @@ impl<const N: usize> BlockBuffer<N> {
     /// `L` bytes: 8 for SHA-1 and SHA2-256, and 16 for SHA2-512 (FIPS 180-4
     /// §5.1).
     fn finish<const L: usize>(mut self, mut compress: impl FnMut(&[u8; N])) {
-        let bits = u128::from(self.length).wrapping_mul(8).to_be_bytes();
+        let bits = self.length.wrapping_mul(8).to_be_bytes();
         let length = bits.get(bits.len().saturating_sub(L)..).unwrap_or(&bits);
         let mut tail = self.block.iter_mut().skip(self.filled);
         if let Some(first) = tail.next() {

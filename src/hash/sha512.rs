@@ -56,7 +56,7 @@ impl Engine {
     }
 
     /// The state once the padded input has been compressed. The padding
-    /// records a 128-bit length; no input reaches 2^64 bytes.
+    /// records a 128-bit length.
     fn finish(mut self) -> [u64; 8] {
         self.buffer
             .finish::<16>(|block| compress(&mut self.state, block));

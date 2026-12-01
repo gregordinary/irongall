@@ -73,7 +73,9 @@
 //! Each signature is hashed once, over the document and its own hashed
 //! fields, however many keys it is tried with, and the issuers it names are
 //! gathered once, so that the work of trying it grows with the keys tried
-//! and with the signature, not with the two multiplied. A certificate's own
+//! and with the signature, not with the two multiplied. A key it is tried
+//! with costs a public-key operation only if the two octets of its hash the
+//! signature carries are those of the hash. A certificate's own
 //! signatures are verified only once one of its keys has made a signature on
 //! the document.
 
@@ -184,15 +186,16 @@ impl Keyring {
             let mut checks = hash.checks();
             for (certificate, authority) in self.certificates.iter().zip(&mut authorities) {
                 for (index, key) in policy::keys(certificate).enumerate() {
-                    if !issuers.may_be_by(key) {
+                    let named = issuers.name(key);
+                    if !named && !issuers.are_none() {
                         continue;
                     }
                     // Which key made the signature is the equation's to say,
                     // so one over a hash too short for its key's algorithm
                     // is refused by the policy for its hash, not passed over
                     // as unverified.
-                    if let Err(error) = checks.made_by(key) {
-                        if error.is_key_error() && issuers.name(key) {
+                    if let Err(error) = checks.made_by(key, named) {
+                        if named && error.is_key_error() {
                             unsupported.get_or_insert(Refusal::by(
                                 Reason::UnsupportedKey,
                                 certificate,
@@ -240,6 +243,16 @@ impl FromIterator<Certificate> for Keyring {
 /// rather than compared with each in turn: a signature may name as many as
 /// its packet holds, and a keyring may hold as many keys as its certificates
 /// do.
+///
+/// A signature is tried with the keys it names, or with every key if it names
+/// none. An issuer is a hint, and an unhashed one can be changed by anyone,
+/// so this only decides which keys a signature over a document is tried
+/// with. Trying one that is named wrongly costs a failed verification, and
+/// passing over one that is named wrongly loses nothing that removing the
+/// signature would not, since a document's signature can only be accepted. A
+/// certificate's own signatures, which can restrict what it grants, are each
+/// verified with the key that would have made them whatever issuer they name
+/// (see the [`policy`] module).
 struct Issuers {
     fingerprints: Vec<Fingerprint>,
     key_ids: Vec<KeyId>,
@@ -259,19 +272,9 @@ impl Issuers {
         }
     }
 
-    /// Whether the signature may have been made by `key`, as its issuers
-    /// say: if it names `key`, or names no issuer at all.
-    ///
-    /// An issuer is a hint, and an unhashed one can be changed by anyone, so
-    /// this only decides which keys a signature over a document is tried
-    /// with. Trying one that is named wrongly costs a failed verification,
-    /// and passing over one that is named wrongly loses nothing that removing
-    /// the signature would not, since a document's signature can only be
-    /// accepted. A certificate's own signatures, which can restrict what it
-    /// grants, are each verified with the key that would have made them
-    /// whatever issuer they name (see the [`policy`] module).
-    fn may_be_by(&self, key: &PublicKey) -> bool {
-        (self.fingerprints.is_empty() && self.key_ids.is_empty()) || self.name(key)
+    /// Whether the signature names no issuer at all.
+    fn are_none(&self) -> bool {
+        self.fingerprints.is_empty() && self.key_ids.is_empty()
     }
 
     /// Whether one of the issuers is `key`.

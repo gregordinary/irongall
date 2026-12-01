@@ -267,6 +267,14 @@ fn a_signature_naming_a_key_irongall_does_not_verify_with() {
             )
         );
 
+        // So is one whose hash prefix rules it out before the key is tried.
+        let other = forge::read(&forge::with_prefix_inverted(
+            &unsupported
+                .sign(SignatureType::TEXT, SIGNED)
+                .over_document(DOCUMENT),
+        ));
+        assert_eq!(verify(&keyring, &[other]).unwrap_err(), refusal);
+
         // A refusal of a signature a key made outranks it, and an accepted
         // signature is the answer, in either order.
         for signatures in [
@@ -354,6 +362,50 @@ fn a_document_hashed_in_pieces() {
     );
 }
 
+/// A signature that names no issuer is tried with every key in the keyring,
+/// and one whose hash prefix is not the document's prepares none of them,
+/// whichever algorithm they are of. One whose prefix is, which anyone can give
+/// a signature, costs each key of its algorithm one operation.
+#[test]
+fn a_key_is_prepared_only_for_a_signature_over_the_document() {
+    let keys: Vec<Key> = (0..10)
+        .flat_map(|at| {
+            [
+                Key::ed25519(at, Version::V4, CREATED),
+                Key::rsa(Version::V4, CREATED + u32::from(at)),
+            ]
+        })
+        .collect();
+    let keyring: Keyring = keys.iter().map(signing).collect();
+    assert_eq!(keyring.certificates().len(), 20);
+    let creation = SIGNED.to_be_bytes();
+    // By keys the keyring does not hold, of each algorithm.
+    let strangers = [
+        Key::ed25519(90, Version::V4, CREATED),
+        Key::with_body(
+            &Key::rsa(Version::V4, CREATED),
+            Key::rsa(Version::V4, CREATED - 1).public().body(),
+        ),
+    ];
+    let unnamed = |key: &Key, over: &[u8]| {
+        forge::read(
+            &key.sign(SignatureType::BINARY, SIGNED)
+                .bare()
+                .hashed(SubpacketType::SIGNATURE_CREATION_TIME, &creation)
+                .over_document(over),
+        )
+    };
+    for stranger in &strangers {
+        let other: Vec<_> = (0..16_u8).map(|at| unnamed(stranger, &[at; 8])).collect();
+        let (verdict, work) = work::of(|| verify(&keyring, &other));
+        assert_eq!(verdict.unwrap_err().reason(), Reason::Unverified);
+        assert_eq!((work.operations, work.prepared), (0, 0));
+    }
+    let (verdict, work) = work::of(|| verify(&keyring, &[unnamed(&strangers[0], DOCUMENT)]));
+    assert_eq!(verdict.unwrap_err().reason(), Reason::Unverified);
+    assert_eq!((work.operations, work.prepared), (10, 10));
+}
+
 /// Trying a signature with many keys costs its hash once: a version 6
 /// signature's hashed area may be as long as its packet, and a keyring may
 /// hold any number of keys of its algorithm, such as subkeys appended to a
@@ -397,7 +449,8 @@ fn the_work_of_trying_a_signature_does_not_multiply() {
         assert_eq!(keyring.certificates()[0].subkeys().len(), subkeys as usize);
         let (verdict, unverified) = work::of(|| verify(&keyring, core::slice::from_ref(&other)));
         assert_eq!(verdict.unwrap_err().reason(), Reason::Unverified);
-        assert_eq!(unverified.operations, 0);
+        // Its hash prefix is another document's, so no key is prepared.
+        assert_eq!((unverified.operations, unverified.prepared), (0, 0));
         // The salt, the document, and the hashed fields and trailer once.
         assert!(unverified.hashed < hashed_fields + 64, "{unverified:?}");
         let (verdict, verified) = work::of(|| verify(&keyring, core::slice::from_ref(&good)));

@@ -1001,10 +1001,8 @@ impl<'a> VerifyingKey<'a> {
 ///
 /// A key that fails verifies no signature, whatever its material, and the
 /// error is one of those [`VerifyError::is_key_error`] names. Preparing a key
-/// to verify with checks the same, through the same checks, and a
-/// verification prepares its key before it hashes the signature's subject.
-/// This check prepares nothing, so it costs little more than reading the
-/// key's material.
+/// to verify with checks the same, through the same checks. This check
+/// prepares nothing, so it costs little more than reading the key's material.
 pub(crate) fn check_verifying_key(key: &PublicKey) -> Result<(), VerifyError> {
     match VerifyingKey::of(key)? {
         VerifyingKey::Rsa { modulus, exponent } => {
@@ -1142,13 +1140,27 @@ impl DocumentChecks<'_, '_> {
     /// an Ed25519 signature's hash: which key made it is the equation's to
     /// say, and whether its hash is long enough the policy's (see
     /// [`PrimaryChecks::claim`]).
-    pub(crate) fn made_by(&mut self, key: &PublicKey) -> Result<(), VerifyError> {
+    ///
+    /// The key is prepared only once the signature's hash prefix is found to
+    /// be the document's, since a signature that names no issuer is tried
+    /// with every key of a keyring. Where it is not, a key irongall does not
+    /// verify with is reported as one only if the signature names it among
+    /// its issuers, as `named` says, since it is of no account otherwise.
+    pub(crate) fn made_by(&mut self, key: &PublicKey, named: bool) -> Result<(), VerifyError> {
         let hash = self.hash;
-        let mut verifier = Verifier::new(key);
-        let value = hash.signature.check_key(key)?;
-        verifier.prepared()?;
+        let signature = hash.signature;
+        let value = signature.check_key(key)?;
         let digests = self.digests.get_or_insert_with(|| hash.digests());
-        hash.signature.check_digests(&mut verifier, value, digests)
+        if digests
+            .iter()
+            .all(|digest| signature.prefix_of(digest) == Prefix::Differs)
+        {
+            if named {
+                check_verifying_key(key)?;
+            }
+            return Err(VerifyError::HashPrefixMismatch);
+        }
+        signature.check_digests(&mut Verifier::new(key), value, digests)
     }
 }
 

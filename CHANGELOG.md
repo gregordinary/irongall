@@ -112,6 +112,11 @@ public API changes, since a verifier's verdicts are part of its contract.
   bindings embed, rather than once for each back-signature. Each key may be
   over 16 KB long, so judging a certificate that held such keys could hash
   1,640 octets for each octet of the back-signatures.
+- `keyring::Keyring::verify` prepares a key to verify with, which for an RSA
+  key is close to the work of a verification, only once a signature's hash
+  prefix is the document's. Earlier releases prepared every key a signature
+  was tried with, for each signature, so signatures that name no issuer and
+  verify with nothing cost a preparation for each key in the keyring.
 
 ## [0.2.0] - 2026-11-13
 

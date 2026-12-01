@@ -214,12 +214,17 @@ pub(crate) fn bit_length(big_endian: &[u8]) -> usize {
 }
 
 /// The big-endian value `big_endian`, if it fits in 64 bits.
+///
+/// Read from the octets, as [`bit_length`] is, so it allocates nothing: an
+/// integer may be written with thousands of leading zero octets.
 pub(crate) fn to_u64(big_endian: &[u8]) -> Option<u64> {
-    match limbs(big_endian).as_slice() {
-        [] => Some(0),
-        [value] => Some(*value),
-        _ => None,
+    if bit_length(big_endian) > 64 {
+        return None;
     }
+    // What an octet pushes past the top of the value is a leading zero.
+    Some(big_endian.iter().fold(0, |value: u64, &octet| {
+        value.wrapping_shl(8) | u64::from(octet)
+    }))
 }
 
 /// The limbs of the big-endian value `big_endian`, without the zero limbs a
@@ -473,6 +478,33 @@ mod tests {
         );
         assert_eq!(to_u64(&[1, 0, 0, 0, 0, 0, 0, 0, 0]), None);
         assert_eq!(to_u64(&[]), Some(0));
+        assert_eq!(to_u64(&[0; 20]), Some(0));
+        assert_eq!(to_u64(&[0xFF; 8]), Some(u64::MAX));
+        assert_eq!(to_u64(&[&[0; 20][..], &[0xFF; 8]].concat()), Some(u64::MAX));
+        assert_eq!(to_u64(&[&[0; 20][..], &[0xFF; 9]].concat()), None);
+    }
+
+    /// The value read from the octets is the one the limbs hold.
+    #[test]
+    fn to_u64_reads_the_octets() {
+        let mut rng = Rng::new(5);
+        let mut fits = 0;
+        for octets in 0..=24 {
+            for _ in 0..16 {
+                let mut value = rng.bytes(octets);
+                let zeros = rng.below(octets + 1);
+                value[..zeros].fill(0);
+                let expected = match super::limbs(&value).as_slice() {
+                    [] => Some(0),
+                    [value] => Some(*value),
+                    _ => None,
+                };
+                assert_eq!(to_u64(&value), expected, "{value:02x?}");
+                fits += usize::from(expected.is_some());
+            }
+        }
+        // Both outcomes are met.
+        assert!((100..300).contains(&fits), "{fits}");
     }
 
     /// The bit length read from the octets is the one the limbs hold.

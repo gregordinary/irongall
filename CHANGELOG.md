@@ -83,6 +83,10 @@ public API changes, since a verifier's verdicts are part of its contract.
   refuses its certificate while it governs though it states that it has
   expired. Earlier releases passed over it from then on, which lifted
   whatever it restricts that irongall does not read.
+- A self-signature that says it is not revocable is not withdrawn by a
+  certification revocation, as RFC 9580 §5.2.3.20 requires, so a restriction
+  it states is not lifted. Earlier releases withdrew it. Key and subkey
+  revocations count whatever is said to be revocable.
 
 ## [0.2.0] - 2026-11-13
 

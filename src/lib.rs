@@ -205,8 +205,11 @@
 //!   key (`EXPKEYSIG`) but still good, and apt refuses it; Sequoia accepts
 //!   it, judging the key as of the signature's date. A document pinned in
 //!   the past is judged as of the time it was published.
-//! - **Revocations** a certificate's primary key makes are final, whatever
-//!   their reason. §5.2.3.31 keeps a signature made before a key was
+//! - **Revocations** of a key or a subkey its primary key makes are final,
+//!   whatever their reason, and whatever the binding a subkey revocation
+//!   revokes says of its revocability (§5.2.3.20), which protects a
+//!   self-signature over the primary key or a user ID from a certification
+//!   revocation alone. §5.2.3.31 keeps a signature made before a key was
 //!   superseded or retired valid, and irongall does not. Revocations by a
 //!   designated revoker are not honored.
 //!

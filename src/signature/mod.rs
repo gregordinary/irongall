@@ -530,6 +530,16 @@ impl Signature {
             .is_none_or(|body| subpacket::boolean(body) == Some(true))
     }
 
+    /// Whether a later revocation can revoke the signature: not if it says
+    /// in its hashed area that it is not revocable (RFC 9580 §5.2.3.20). A
+    /// Revocable subpacket that is malformed, as one in a signature irongall
+    /// does not honor may be, says that too, since what it says otherwise is
+    /// not known.
+    pub(crate) fn is_revocable(&self) -> bool {
+        self.last_hashed(SubpacketType::REVOCABLE)
+            .is_none_or(|body| subpacket::boolean(body) == Some(true))
+    }
+
     /// Why a revocation revokes, if it says (RFC 9580 §5.2.3.31).
     pub fn revocation_reason(&self) -> Option<RevocationReason<'_>> {
         self.last_hashed(SubpacketType::REASON_FOR_REVOCATION)

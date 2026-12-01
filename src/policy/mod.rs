@@ -68,12 +68,14 @@
 //!   primary key withdraws it with a certification revocation over the same
 //!   object, made no earlier than it (§5.2.1.13) and no later than the given
 //!   time: one dated later describes a state not yet in effect, as such a
-//!   self-signature does. One that is no longer valid neither grants nor
-//!   restricts, and the newest of the older ones that still are governs in
-//!   its place; a user ID with none is no longer bound to the key, and says
-//!   nothing about it. A certification revocation that has itself expired
-//!   may have ceased to withdraw what it did, so it refuses the certificate
-//!   rather than withdraw it or not.
+//!   self-signature does. A self-signature that says it is not revocable is
+//!   not withdrawn (§5.2.3.20), whether it grants or restricts; a key or
+//!   subkey revocation counts all the same. One that is no longer valid
+//!   neither grants nor restricts, and the newest of the older ones that
+//!   still are governs in its place; a user ID with none is no longer bound
+//!   to the key, and says nothing about it. A certification revocation that
+//!   has itself expired may have ceased to withdraw what it did, so it
+//!   refuses the certificate rather than withdraw it or not.
 //! - A self-signature's expiration is its own to state only if irongall
 //!   honors it and it rests on a hash on which it may grant, as set out
 //!   below. One it does not honor, or over a hash it refuses, does not
@@ -1087,9 +1089,14 @@ impl Withdrawals {
         withdrawals
     }
 
-    /// How a self-signature over the object made at `created` is withdrawn:
-    /// the soundest way, or `None` if it is not.
-    fn withdraw(&self, created: u32) -> Option<Withdrawal> {
+    /// How `signature`, a self-signature over the object, is withdrawn: the
+    /// soundest way, or `None` if it is not. One that says it is not
+    /// revocable ignores any later revocation (RFC 9580 §5.2.3.20).
+    fn withdraw(&self, signature: &Signature) -> Option<Withdrawal> {
+        if !signature.is_revocable() {
+            return None;
+        }
+        let created = signature.creation_time();
         [
             (self.sound, Withdrawal::Sound),
             (self.weak, Withdrawal::Weak),
@@ -1148,7 +1155,7 @@ impl<'a> SelfSignature<'a> {
                 if honored && accepted && has_expired(signature, now) {
                     return None;
                 }
-                let withdrawal = withdrawals.withdraw(signature.creation_time());
+                let withdrawal = withdrawals.withdraw(signature);
                 if withdrawal == Some(Withdrawal::Sound) {
                     return None;
                 }

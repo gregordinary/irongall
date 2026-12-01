@@ -2422,6 +2422,139 @@ fn a_withdrawal_counts_from_when_it_is_made() {
     );
 }
 
+/// A self-signature that says it is not revocable ignores every certification
+/// revocation (RFC 9580 §5.2.3.20), whether it grants or restricts, and
+/// whatever others were made in its second. A key or subkey revocation counts
+/// all the same.
+#[test]
+fn a_self_signature_that_is_not_revocable_is_not_withdrawn() {
+    for version in [Version::V4, Version::V6] {
+        let primary = Key::ed25519(1, version, CREATED);
+        let subkey = Key::ed25519(2, version, CREATED);
+        let second = "archive <second@example.invalid>";
+        let signs = CERTIFY | SIGN;
+        // What the subpacket says, if it is there, and in which area.
+        let stating = |created: u32, flags: u8, hashed: Option<u8>, unhashed: Option<u8>| {
+            let mut signing = primary
+                .sign(SignatureType::POSITIVE_CERTIFICATION, created)
+                .key_flags(flags);
+            if let Some(value) = hashed {
+                signing = signing.hashed(SubpacketType::REVOCABLE, &[value]);
+            }
+            if let Some(value) = unhashed {
+                signing = signing.unhashed(SubpacketType::REVOCABLE, &[value]);
+            }
+            signing.over_user_id(&primary, USER_ID)
+        };
+        let direct = primary
+            .sign(SignatureType::DIRECT_KEY, CREATED)
+            .key_flags(signs)
+            .over_key(&primary);
+        let judged = |over_user_id: &[&[u8]]| {
+            let over_user_id = over_user_id.concat();
+            let certificate = forge::certificate(&[
+                &primary.primary(),
+                &direct,
+                &forge::user_id(USER_ID),
+                &over_user_id,
+                &forge::user_id(second),
+                &certification_of(&primary, second, CREATED, Some(signs), None),
+            ]);
+            standings(&certificate, NOW)[0]
+        };
+        let lasting = Ok(window(CREATED, None));
+        let denied = Err(Reason::PrimaryMayNotSign);
+        let revoking = || primary.sign(SignatureType::CERTIFICATION_REVOCATION, CREATED + DAY);
+        let withdrawn = revoking().over_user_id(&primary, USER_ID);
+        // The restriction is withdrawn unless the hashed area says it cannot
+        // be.
+        for (hashed, unhashed, expected) in [
+            (None, None, lasting),
+            (Some(1), None, lasting),
+            (None, Some(0), lasting),
+            (Some(1), Some(0), lasting),
+            (Some(0), None, denied),
+            (Some(0), Some(1), denied),
+        ] {
+            let restricting = stating(CREATED, CERTIFY, hashed, unhashed);
+            assert_eq!(judged(&[&restricting]), denied);
+            assert_eq!(
+                judged(&[&restricting, &withdrawn]),
+                expected,
+                "{hashed:?} {unhashed:?}"
+            );
+        }
+        // Not even a revocation that would refuse the certificate.
+        let fixed = stating(CREATED, signs, Some(0), None);
+        let critical = revoking()
+            .critical_notation()
+            .over_user_id(&primary, USER_ID);
+        let weak = revoking()
+            .hash(HashAlgorithm::SHA224)
+            .over_user_id(&primary, USER_ID);
+        for revocation in [&withdrawn, &critical, &weak] {
+            assert_eq!(judged(&[&fixed, revocation]), lasting);
+        }
+        assert_eq!(
+            judged(&[&stating(CREATED, signs, None, None), &critical]),
+            Err(Reason::UnhonoredSelfSignature)
+        );
+
+        // Two made in one second: the revocable one is withdrawn, and the
+        // other governs alone.
+        for (fixed, revocable, expected) in [(CERTIFY, signs, denied), (signs, CERTIFY, lasting)] {
+            let tied = [
+                stating(CREATED, fixed, Some(0), None),
+                stating(CREATED, revocable, Some(1), None),
+            ];
+            assert_eq!(judged(&[&tied[0], &tied[1]]), denied);
+            assert_eq!(judged(&[&tied[0], &tied[1], &withdrawn]), expected);
+        }
+        // An older one that is not revocable governs once a newer is
+        // withdrawn.
+        let older = stating(CREATED, CERTIFY, Some(0), None);
+        let newer = stating(CREATED + 1, signs, None, None);
+        assert_eq!(judged(&[&older, &newer]), lasting);
+        assert_eq!(judged(&[&older, &newer, &withdrawn]), denied);
+
+        // A direct-key signature alike.
+        let fixed = primary
+            .sign(SignatureType::DIRECT_KEY, CREATED)
+            .key_flags(signs)
+            .hashed(SubpacketType::REVOCABLE, &[0])
+            .over_key(&primary);
+        let withdrawn = revoking().over_key(&primary);
+        let revoked = primary
+            .sign(SignatureType::KEY_REVOCATION, CREATED + DAY)
+            .over_key(&primary);
+        let alone = |parts: &[&[u8]]| {
+            let parts = [&primary.primary()[..], &parts.concat()].concat();
+            standings(&forge::certificate(&[&parts]), NOW)[0]
+        };
+        assert!(alone(&[&direct, &withdrawn]).is_err());
+        assert_eq!(alone(&[&fixed, &withdrawn]), lasting);
+        assert_eq!(alone(&[&fixed, &revoked]), Err(Reason::CertificateRevoked));
+        // A subkey's revocation counts whatever its binding says.
+        let fixed = primary
+            .sign(SignatureType::SUBKEY_BINDING, CREATED)
+            .key_flags(SIGN)
+            .hashed(SubpacketType::REVOCABLE, &[0])
+            .embed(&back_signature(&primary, &subkey, CREATED))
+            .over_subkey(&primary, &subkey);
+        let revoked = primary
+            .sign(SignatureType::SUBKEY_REVOCATION, CREATED + DAY)
+            .over_subkey(&primary, &subkey);
+        let with = |over_subkey: &[&[u8]]| {
+            let over_subkey = over_subkey.concat();
+            let certificate =
+                forge::certificate(&[&primary.primary(), &direct, &subkey.subkey(), &over_subkey]);
+            standings(&certificate, NOW)[1]
+        };
+        assert_eq!(with(&[&fixed]), lasting);
+        assert_eq!(with(&[&fixed, &revoked]), Err(Reason::SubkeyRevoked));
+    }
+}
+
 /// A certification revocation of a direct-key signature withdraws it
 /// wherever it is placed. A User ID, User Attribute, or subkey packet put
 /// before it, which no signature covers, does not move it onto another

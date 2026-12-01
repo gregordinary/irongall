@@ -673,6 +673,19 @@ impl<'k> PrimaryChecks<'k> {
         Ok(signature.prefix_of(&digest))
     }
 
+    /// What names `signature`, a statement the primary key made over `over`,
+    /// as another's target (RFC 9580 §5.2.3.33): its public-key algorithm,
+    /// its hash algorithm, and its hash, as a Signature Target subpacket
+    /// holds them. `None` if the primary key cannot have made it.
+    pub(crate) fn target(&mut self, signature: &Signature, over: Over<'k>) -> Option<Vec<u8>> {
+        let (_, digest) = self.digest(signature, over, true).ok()?;
+        let algorithms = [
+            signature.public_key_algorithm.number(),
+            signature.hash_algorithm.number(),
+        ];
+        Some([&algorithms, digest.as_bytes()].concat())
+    }
+
     /// The material of `signature` as the primary key's algorithm reads it,
     /// and the hash it would be made over were it over `over`, once the
     /// primary key may have made it over a part of that kind. `placed` is

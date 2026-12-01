@@ -14,9 +14,9 @@ use crate::hash::HashAlgorithm;
 use crate::key::{Fingerprint, KeyMaterial};
 use crate::keyring::Keyring;
 use crate::packet::{self, Tag, Version};
-use crate::signature::{Signature, SignatureType, Subject, SubpacketType};
+use crate::signature::{PrimaryChecks, Signature, SignatureType, Subject, SubpacketType};
 use crate::test_support::forge::{self, Key};
-use crate::test_support::work;
+use crate::test_support::{hashed_key, hashed_user_id, signature_digest, work};
 
 /// When the keys of most tests were made: 2018-12-16.
 const CREATED: u32 = 1_544_987_117;
@@ -2555,6 +2555,277 @@ fn a_self_signature_that_is_not_revocable_is_not_withdrawn() {
     }
 }
 
+/// What a Signature Target subpacket naming `signature` holds, the Signature
+/// packet of a signature by `primary` over itself and `user_id`, if given
+/// (RFC 9580 §5.2.3.33).
+fn target(primary: &Key, user_id: Option<&str>, signature: &[u8]) -> Vec<u8> {
+    let signature = forge::read(signature);
+    let data = [
+        hashed_key(primary.public().body()),
+        user_id.map_or_else(Vec::new, |user_id| hashed_user_id(user_id.as_bytes())),
+    ]
+    .concat();
+    let algorithms = [
+        signature.public_key_algorithm().number(),
+        signature.hash_algorithm().number(),
+    ];
+    [
+        &algorithms[..],
+        signature_digest(&signature, &data).as_bytes(),
+    ]
+    .concat()
+}
+
+/// A certification revocation that names the signature it revokes withdraws
+/// that one alone (RFC 9580 §5.2.3.33), and one that names none of the
+/// self-signatures over its object refuses: what it withdraws cannot be told.
+/// Over a user ID and over the primary key alone.
+#[test]
+fn a_revocation_that_names_a_signature_withdraws_it_alone() {
+    for primary in [
+        ed25519(1),
+        Key::ed25519(1, Version::V6, CREATED),
+        Key::rsa(Version::V4, CREATED),
+    ] {
+        let version = primary.public().version();
+        let second = "archive <second@example.invalid>";
+        let signs = CERTIFY | SIGN;
+        for over_key in [false, true] {
+            let object = (!over_key).then_some(USER_ID);
+            let over = |signing: forge::Signing<'_>| match object {
+                Some(user_id) => signing.over_user_id(&primary, user_id),
+                None => signing.over_key(&primary),
+            };
+            let stating = |created: u32, flags: u8| {
+                over(
+                    primary
+                        .sign(
+                            match object {
+                                Some(_) => SignatureType::POSITIVE_CERTIFICATION,
+                                None => SignatureType::DIRECT_KEY,
+                            },
+                            created,
+                        )
+                        .key_flags(flags),
+                )
+            };
+            let revoking =
+                |created: u32| primary.sign(SignatureType::CERTIFICATION_REVOCATION, created);
+            let names = |signature: &[u8]| target(&primary, object, signature);
+            let naming = |created: u32, body: &[u8]| {
+                over(revoking(created).hashed(SubpacketType::SIGNATURE_TARGET, body))
+            };
+            // `parts` over the object, beside what grants signing over the
+            // other.
+            let judged = |parts: &[&[u8]]| {
+                let parts = parts.concat();
+                let direct = primary
+                    .sign(SignatureType::DIRECT_KEY, CREATED)
+                    .key_flags(signs)
+                    .over_key(&primary);
+                let other = [
+                    forge::user_id(second),
+                    certification_of(&primary, second, CREATED, Some(signs), None),
+                ]
+                .concat();
+                let certificate = match object {
+                    Some(user_id) => forge::certificate(&[
+                        &primary.primary(),
+                        &direct,
+                        &forge::user_id(user_id),
+                        &parts,
+                        &other,
+                    ]),
+                    None => forge::certificate(&[&primary.primary(), &parts, &other]),
+                };
+                standings(&certificate, NOW)[0]
+            };
+            let lasting = Ok(window(CREATED, None));
+            let denied = Err(Reason::PrimaryMayNotSign);
+            let untold = Err(Reason::UnhonoredSelfSignature);
+            // What is left where nothing over the object is valid.
+            let silent = match (version, over_key) {
+                (Version::V6, true) => Err(Reason::MissingDirectKeySignature),
+                _ => lasting,
+            };
+            let later = CREATED + 3 * DAY;
+            let older = stating(CREATED, signs);
+            let newer = stating(CREATED + DAY, CERTIFY);
+            assert_eq!(judged(&[&older, &newer]), denied);
+
+            // Naming the newer: the older governs. Naming the older: the
+            // newer still does.
+            assert_eq!(
+                judged(&[&older, &newer, &naming(later, &names(&newer))]),
+                lasting
+            );
+            assert_eq!(
+                judged(&[&older, &newer, &naming(later, &names(&older))]),
+                denied
+            );
+            // Naming both, in two, withdraws both, in any order, and however
+            // often each is named.
+            let both = [
+                naming(later, &names(&older)),
+                naming(CREATED, &names(&newer)),
+                naming(later + 1, &names(&newer)),
+                naming(CREATED, &names(&older)),
+            ];
+            assert_eq!(
+                judged(&[&both[0], &older, &both[1], &newer, &both[2], &both[3]]),
+                silent
+            );
+            // One made before what it names withdraws nothing, and is none
+            // that cannot be told.
+            assert_eq!(
+                judged(&[&older, &newer, &naming(CREATED, &names(&newer))]),
+                denied
+            );
+            // Naming nothing withdraws every one.
+            assert_eq!(judged(&[&older, &newer, &over(revoking(later))]), silent);
+            assert_eq!(
+                judged(&[
+                    &older,
+                    &newer,
+                    &over(revoking(later)),
+                    &naming(later, &names(&older)),
+                ]),
+                silent
+            );
+            // Named where nothing covers it, it names nothing.
+            let unhashed =
+                over(revoking(later).unhashed(SubpacketType::SIGNATURE_TARGET, &names(&older)));
+            assert_eq!(judged(&[&older, &newer, &unhashed]), silent);
+
+            // Two made in one second: the one named is withdrawn.
+            for (first, other, expected) in [(signs, CERTIFY, denied), (CERTIFY, signs, lasting)] {
+                let first = stating(CREATED, first);
+                let other = stating(CREATED, other);
+                assert_eq!(
+                    judged(&[&first, &other, &naming(later, &names(&first))]),
+                    expected
+                );
+            }
+
+            // Naming a signature that is not among the object's: another
+            // object's, one that was removed, and no signature there ever
+            // was, or the right one under another algorithm.
+            let elsewhere = match object {
+                Some(_) => target(
+                    &primary,
+                    None,
+                    &primary
+                        .sign(SignatureType::DIRECT_KEY, CREATED)
+                        .key_flags(signs)
+                        .over_key(&primary),
+                ),
+                None => target(
+                    &primary,
+                    Some(second),
+                    &certification_of(&primary, second, CREATED, Some(signs), None),
+                ),
+            };
+            let mut altered = names(&newer);
+            *altered.last_mut().unwrap() ^= 1;
+            let mut algorithm = names(&newer);
+            algorithm[0] ^= 2;
+            for body in [&elsewhere, &altered, &algorithm, &names(&older)] {
+                assert_eq!(judged(&[&newer, &naming(later, body)]), untold);
+                // Not for a newer self-signature than the revocation.
+                assert_eq!(judged(&[&newer, &naming(CREATED, body)]), denied);
+            }
+            // Beside one that names what is there, it refuses what it might
+            // withdraw, and nothing the other did.
+            let parts = [
+                &older[..],
+                &newer,
+                &naming(later, &names(&newer)),
+                &naming(CREATED, &altered),
+            ];
+            assert_eq!(judged(&parts), untold);
+
+            // Marked critical, malformed, or over a hash on which it may not
+            // withdraw, it refuses, as any such revocation does.
+            let target = SubpacketType::SIGNATURE_TARGET;
+            let critical = over(revoking(later).hashed_marked(target, true, &names(&newer)));
+            let malformed = over(revoking(later).hashed(target, &names(&newer)[..20]));
+            for revocation in [&critical, &malformed] {
+                assert_eq!(judged(&[&older, &newer, revocation]), untold);
+            }
+            let weak = over(
+                revoking(later)
+                    .hash(HashAlgorithm::SHA224)
+                    .hashed(target, &names(&newer)),
+            );
+            if primary.public().algorithm().signs_with_ed25519() {
+                assert_eq!(
+                    judged(&[&older, &newer, &weak]),
+                    Err(Reason::WeakSelfSignature)
+                );
+            } else {
+                assert_eq!(judged(&[&older, &newer, &weak]), lasting);
+            }
+            // One not revocable is not withdrawn by name either.
+            let fixed = over(
+                primary
+                    .sign(
+                        match object {
+                            Some(_) => SignatureType::POSITIVE_CERTIFICATION,
+                            None => SignatureType::DIRECT_KEY,
+                        },
+                        CREATED + DAY,
+                    )
+                    .key_flags(CERTIFY)
+                    .hashed(SubpacketType::REVOCABLE, &[0]),
+            );
+            assert_eq!(
+                judged(&[&older, &fixed, &naming(later, &names(&fixed))]),
+                denied
+            );
+        }
+    }
+}
+
+/// Finding what revocations name hashes each self-signature over the object
+/// once more, however many revocations there are and whatever they name, and
+/// not at all where none names anything.
+#[test]
+fn finding_what_revocations_name_hashes_each_self_signature_once() {
+    let primary = ed25519(1);
+    let certified: Vec<Vec<u8>> = (0..40)
+        .map(|at| certification(&primary, CREATED + at, Some(CERTIFY), None))
+        .collect();
+    let judged = |named: usize, unnamed: usize| {
+        let mut packets = vec![primary.primary(), forge::user_id(USER_ID)];
+        packets.extend(certified.iter().cloned());
+        for at in 0..named + unnamed {
+            let mut signing = primary.sign(SignatureType::CERTIFICATION_REVOCATION, CREATED);
+            if at < named {
+                let body = target(&primary, Some(USER_ID), &certified[at % certified.len()]);
+                signing = signing.hashed(SubpacketType::SIGNATURE_TARGET, &body);
+            }
+            packets.push(signing.over_user_id(&primary, USER_ID));
+        }
+        let packets: Vec<&[u8]> = packets.iter().map(Vec::as_slice).collect();
+        let certificate = forge::certificate(&packets);
+        work::of(|| standings(&certificate, NOW)).1
+    };
+    // Each self-signature's hashed fields and trailer are hashed again, over
+    // the key and the user ID hashed already.
+    let length = forge::read(&certified[0]).hashed_fields().len() as u64 + 6;
+    let again = |named: usize| {
+        let work = judged(named, 80 - named);
+        assert_eq!(work.operations, 120);
+        work.hashed
+    };
+    let none = again(0);
+    for named in [1, 40, 80] {
+        // Beyond what the revocations' own subpackets add: 40 octets each.
+        let added = again(named) - none - 40 * named as u64;
+        assert_eq!(added, 40 * length, "{named}");
+    }
+}
+
 /// A certification revocation of a direct-key signature withdraws it
 /// wherever it is placed. A User ID, User Attribute, or subkey packet put
 /// before it, which no signature covers, does not move it onto another
@@ -3511,7 +3782,11 @@ fn a_restriction_altered_where_nothing_covers_it_still_restricts() {
         for (slot, restriction, document, undamaged, reason) in cases {
             let document = &documents[document];
             let attributed = |certificate: &Certificate| {
-                work::of(|| Statements::of(certificate, &Policy::new())).1
+                work::of(|| {
+                    let mut checks = PrimaryChecks::new(certificate.primary());
+                    Statements::of(certificate, &mut checks, &Policy::new())
+                })
+                .1
             };
             let as_made = attributed(&with(slot, restriction));
             assert_eq!(

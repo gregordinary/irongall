@@ -212,6 +212,11 @@
 //!   revocation alone. §5.2.3.31 keeps a signature made before a key was
 //!   superseded or retired valid, and irongall does not. Revocations by a
 //!   designated revoker are not honored.
+//! - **A certification revocation that names what it revokes**, in a
+//!   Signature Target subpacket its hash covers, withdraws that signature
+//!   alone (§5.2.3.33), where GnuPG and Sequoia do not read the subpacket.
+//!   The hash it holds is read as the one the signature is made over. One
+//!   that names a signature that is not there refuses the certificate.
 //!
 //! The [`policy`] module sets out how a certificate and a signature are
 //! judged, and the [`document`] module how signed documents are read.

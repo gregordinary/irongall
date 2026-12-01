@@ -540,6 +540,14 @@ impl Signature {
             .is_none_or(|body| subpacket::boolean(body) == Some(true))
     }
 
+    /// What the signature names as the signature it refers to, if it names
+    /// one in its hashed area (RFC 9580 §5.2.3.33): a public-key algorithm, a
+    /// hash algorithm, and a hash, as the subpacket holds them. For a
+    /// revocation, the signature it revokes.
+    pub(crate) fn target(&self) -> Option<&[u8]> {
+        self.last_hashed(SubpacketType::SIGNATURE_TARGET)
+    }
+
     /// Why a revocation revokes, if it says (RFC 9580 §5.2.3.31).
     pub fn revocation_reason(&self) -> Option<RevocationReason<'_>> {
         self.last_hashed(SubpacketType::REASON_FOR_REVOCATION)

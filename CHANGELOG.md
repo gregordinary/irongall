@@ -87,6 +87,13 @@ public API changes, since a verifier's verdicts are part of its contract.
   certification revocation, as RFC 9580 §5.2.3.20 requires, so a restriction
   it states is not lifted. Earlier releases withdrew it. Key and subkey
   revocations count whatever is said to be revocable.
+- A certification revocation that names the signature it revokes, in a
+  hashed Signature Target subpacket, withdraws that signature alone, as RFC
+  9580 §5.2.3.33 has it. Earlier releases let it withdraw every
+  self-signature over its object that was no newer, so a revocation of an
+  older certification lifted the restriction a newer one stated. One that
+  names none of the self-signatures over its object refuses the certificate,
+  as `Reason::UnhonoredSelfSignature`.
 
 ## [0.2.0] - 2026-11-13
 

@@ -83,8 +83,8 @@ pub(super) struct Statements<'a> {
 type Displaced<'a> = (Statement<'a>, Option<Part>);
 
 impl<'a> Statements<'a> {
-    /// Attributes `certificate`'s statements, judging its subkeys under
-    /// `policy`.
+    /// Attributes `certificate`'s statements with `checks`, its primary
+    /// key's, judging its subkeys under `policy`.
     ///
     /// Each signature is verified first over the part it is placed with, by
     /// its equation whatever its hash prefix, and is honored there only if it
@@ -117,9 +117,11 @@ impl<'a> Statements<'a> {
     /// the certificate is [`unbounded`](Self::unbounded). Both bounds and
     /// what the search costs grow alike with the certificate, so a keyring
     /// that holds a certificate twice judges it as one that holds it once.
-    pub(super) fn of(certificate: &'a Certificate, policy: &Policy) -> Statements<'a> {
-        let primary = certificate.primary();
-        let mut checks = PrimaryChecks::new(primary);
+    pub(super) fn of(
+        certificate: &'a Certificate,
+        checks: &mut PrimaryChecks<'a>,
+        policy: &Policy,
+    ) -> Statements<'a> {
         let mut statements = Statements {
             key: Vec::new(),
             user_ids: vec![Vec::new(); certificate.user_ids().len()],
@@ -200,7 +202,7 @@ impl<'a> Statements<'a> {
                 .collect(),
         };
         statements.unbounded = search
-            .attribute(&mut checks, &mut statements, displaced)
+            .attribute(checks, &mut statements, displaced)
             .is_none();
         statements
     }

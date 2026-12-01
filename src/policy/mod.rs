@@ -68,7 +68,11 @@
 //!   primary key withdraws it with a certification revocation over the same
 //!   object, made no earlier than it (§5.2.1.13) and no later than the given
 //!   time: one dated later describes a state not yet in effect, as such a
-//!   self-signature does. A self-signature that says it is not revocable is
+//!   self-signature does. One that names in its hashed area the signature it
+//!   revokes withdraws that one alone (§5.2.3.33); if what it names is none
+//!   of the self-signatures over its object, what it withdraws irongall
+//!   cannot tell, and it refuses the certificate rather than withdraw one or
+//!   not. A self-signature that says it is not revocable is
 //!   not withdrawn (§5.2.3.20), whether it grants or restricts; a key or
 //!   subkey revocation counts all the same. One that is no longer valid
 //!   neither grants nor restricts, and the newest of the older ones that
@@ -239,7 +243,9 @@ use crate::cert::{Certificate, Subkey, UserId};
 use crate::hash::HashAlgorithm;
 use crate::key::{KeyMaterial, PublicKey};
 use crate::packet::Version;
-use crate::signature::{self, Signature, SignatureType, Subject, SubpacketType, Verifier};
+use crate::signature::{
+    self, Over, PrimaryChecks, Signature, SignatureType, Subject, SubpacketType, Verifier,
+};
 use statements::{Statement, Statements};
 
 /// The rules a signature is judged by.
@@ -633,7 +639,8 @@ pub enum Reason {
     WeakPrimaryKey,
     /// A self-signature that governs the certificate's primary key is one
     /// irongall does not honor, or a certification revocation that withdraws
-    /// one is, or has expired. One irongall does not honor carries a critical
+    /// one is, has expired, or names as what it revokes a signature that is
+    /// not there. One irongall does not honor carries a critical
     /// subpacket whose meaning irongall does not implement, is malformed
     /// where verifying it does not look, carries a hash prefix that is not
     /// its hash's, or says it is not exportable (see the [module
@@ -831,8 +838,9 @@ impl<'a> Authority<'a> {
         if signature::check_verifying_key(certificate.primary()).is_err() {
             return Authority::refused(certificate, Reason::WeakPrimaryKey);
         }
-        let statements = Statements::of(certificate, policy);
-        let governing = Governing::of(certificate, &statements, policy, now);
+        let mut checks = PrimaryChecks::new(certificate.primary());
+        let statements = Statements::of(certificate, &mut checks, policy);
+        let governing = Governing::of(certificate, &statements, &mut checks, policy, now);
         let anchor = anchor(certificate, &governing, policy);
         let primary = anchor.and_then(|lapse| {
             primary_may_sign(certificate.primary().version(), &governing)?;
@@ -1038,9 +1046,10 @@ fn of_type<'s>(
 /// object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Withdrawal {
-    /// It is one irongall does not honor, so what it withdraws, irongall
-    /// cannot tell, or it has expired, so whether it still withdraws what it
-    /// did, irongall does not decide.
+    /// It is one irongall does not honor, or names as what it revokes a
+    /// signature that is not there, so what it withdraws, irongall cannot
+    /// tell, or it has expired, so whether it still withdraws what it did,
+    /// irongall does not decide.
     Unhonored,
     /// It rests on a hash on which a self-signature made when it was may not
     /// grant ([`Policy::accepts_self_signature_hash`]), so it may not
@@ -1051,24 +1060,29 @@ enum Withdrawal {
 }
 
 /// The primary key's certification revocations over one object, as of a
-/// time: for each soundness, when the latest of them was made.
+/// time.
 ///
 /// Each self-signature over the object is withdrawn by those no older than
-/// it, since a later one re-certifies what they revoked, so the latest of
-/// each soundness is all there is to compare it with, however many there
-/// are.
+/// it, since a later one re-certifies what they revoked, so of those that
+/// name no signature as the one they revoke, the latest of each soundness is
+/// all there is to compare it with, however many there are.
 #[derive(Debug, Default)]
-struct Withdrawals {
+struct Withdrawals<'a> {
     unhonored: Option<u32>,
     weak: Option<u32>,
     sound: Option<u32>,
+    /// The sound ones that name in their hashed area the signature they
+    /// revoke (RFC 9580 §5.2.3.33), each signature named once, in order: what
+    /// names it, when the latest that names it was made, and whether it is
+    /// one of the self-signatures over the object.
+    named: Vec<(&'a [u8], u32, bool)>,
 }
 
-impl Withdrawals {
+impl<'a> Withdrawals<'a> {
     /// The certification revocations among `statements`, all over one
     /// object, made by `now` and the clock skew: what one dated later
     /// withdraws is still in force, and may be a restriction.
-    fn of(statements: &[Statement<'_>], policy: &Policy, now: u64) -> Withdrawals {
+    fn of(statements: &[Statement<'a>], policy: &Policy, now: u64) -> Withdrawals<'a> {
         let mut withdrawals = Withdrawals::default();
         for (revocation, honored) in of_type(statements, |signature_type| {
             signature_type == SignatureType::CERTIFICATION_REVOCATION
@@ -1081,20 +1095,69 @@ impl Withdrawals {
                 &mut withdrawals.unhonored
             } else if !policy.accepts_self_signature_hash(revocation) {
                 &mut withdrawals.weak
+            } else if let Some(target) = revocation.target() {
+                withdrawals.named.push((target, created, false));
+                continue;
             } else {
                 &mut withdrawals.sound
             };
             *latest = (*latest).max(Some(created));
         }
+        // The latest of those that name one signature comes first.
+        withdrawals
+            .named
+            .sort_unstable_by(|(target, created, _), (other, earlier, _)| {
+                target.cmp(other).then(earlier.cmp(created))
+            });
+        withdrawals
+            .named
+            .dedup_by(|(target, ..), (kept, ..)| target == kept);
         withdrawals
     }
 
+    /// Finds what is named among the object's self-signatures, and returns,
+    /// for each of `targets`, what names each of them, whether one that names
+    /// it was made no earlier than it was.
+    ///
+    /// A revocation that names a signature that is not there may be meant
+    /// for one irongall names otherwise, so what it withdraws, irongall
+    /// cannot tell.
+    fn resolve(&mut self, targets: impl Iterator<Item = (Option<Vec<u8>>, u32)>) -> Vec<bool> {
+        let withdrawn = targets
+            .map(|(target, created)| {
+                let found = target.and_then(|target| {
+                    let at = self
+                        .named
+                        .binary_search_by(|(named, ..)| named.cmp(&&target[..]))
+                        .ok()?;
+                    self.named.get_mut(at)
+                });
+                match found {
+                    Some((_, latest, here)) => {
+                        *here = true;
+                        *latest >= created
+                    }
+                    None => false,
+                }
+            })
+            .collect();
+        let elsewhere = self.named.iter().filter(|(.., here)| !here);
+        self.unhonored = self
+            .unhonored
+            .max(elsewhere.map(|(_, latest, _)| *latest).max());
+        withdrawn
+    }
+
     /// How `signature`, a self-signature over the object, is withdrawn: the
-    /// soundest way, or `None` if it is not. One that says it is not
-    /// revocable ignores any later revocation (RFC 9580 §5.2.3.20).
-    fn withdraw(&self, signature: &Signature) -> Option<Withdrawal> {
+    /// soundest way, or `None` if it is not. `named` is whether a sound
+    /// revocation names it. One that says it is not revocable ignores any
+    /// later revocation (RFC 9580 §5.2.3.20).
+    fn withdraw(&self, signature: &Signature, named: bool) -> Option<Withdrawal> {
         if !signature.is_revocable() {
             return None;
+        }
+        if named {
+            return Some(Withdrawal::Sound);
         }
         let created = signature.creation_time();
         [
@@ -1127,8 +1190,8 @@ struct SelfSignature<'a> {
 impl<'a> SelfSignature<'a> {
     /// Of `statements`, the primary key's over one object, `user_id` or the
     /// primary key alone, the self-signatures in force as of `now`: of those
-    /// whose type `signature_type` accepts, dated within `made`, and valid,
-    /// the newest.
+    /// dated within `made` and valid, the newest. `checks` is the primary
+    /// key's, with which the statements were found.
     ///
     /// One the primary key has withdrawn is not valid, nor is one that has
     /// expired. Withdrawn by a revocation irongall does not honor, it stays
@@ -1141,21 +1204,39 @@ impl<'a> SelfSignature<'a> {
     /// goes by.
     fn in_force(
         statements: &[Statement<'a>],
-        signature_type: impl Fn(SignatureType) -> bool,
         user_id: Option<&'a UserId>,
+        checks: &mut PrimaryChecks<'a>,
         made: &RangeInclusive<u64>,
         policy: &Policy,
         now: u64,
     ) -> Vec<SelfSignature<'a>> {
-        let withdrawals = Withdrawals::of(statements, policy, now);
-        let valid = of_type(statements, signature_type)
-            .filter(|(signature, _)| made.contains(&u64::from(signature.creation_time())))
-            .filter_map(|(signature, honored)| {
+        let over = user_id.map_or(Over::Key, |user_id| Over::UserId(user_id.value()));
+        let signatures = || {
+            of_type(statements, |signature_type| match user_id {
+                Some(_) => signature_type.is_certification(),
+                None => signature_type == SignatureType::DIRECT_KEY,
+            })
+        };
+        let mut withdrawals = Withdrawals::of(statements, policy, now);
+        // Every self-signature over the object is hashed again to find what
+        // is named among them, where anything is.
+        let named =
+            if withdrawals.named.is_empty() {
+                Vec::new()
+            } else {
+                withdrawals.resolve(signatures().map(|(signature, _)| {
+                    (checks.target(signature, over), signature.creation_time())
+                }))
+            };
+        let valid = signatures()
+            .zip(named.into_iter().chain(core::iter::repeat(false)))
+            .filter(|((signature, _), _)| made.contains(&u64::from(signature.creation_time())))
+            .filter_map(|((signature, honored), named)| {
                 let accepted = policy.accepts_self_signature_hash(signature);
                 if honored && accepted && has_expired(signature, now) {
                     return None;
                 }
-                let withdrawal = withdrawals.withdraw(signature);
+                let withdrawal = withdrawals.withdraw(signature, named);
                 if withdrawal == Some(Withdrawal::Sound) {
                     return None;
                 }
@@ -1188,6 +1269,7 @@ impl<'a> Governing<'a> {
     fn of(
         certificate: &'a Certificate,
         statements: &Statements<'a>,
+        checks: &mut PrimaryChecks<'a>,
         policy: &Policy,
         now: u64,
     ) -> Governing<'a> {
@@ -1199,19 +1281,12 @@ impl<'a> Governing<'a> {
         })
         .next()
         .is_some();
-        let mut in_force = SelfSignature::in_force(
-            over_key,
-            |signature_type| signature_type == SignatureType::DIRECT_KEY,
-            None,
-            &made,
-            policy,
-            now,
-        );
+        let mut in_force = SelfSignature::in_force(over_key, None, checks, &made, policy, now);
         for (user_id, over_user_id) in certificate.user_ids().iter().zip(&statements.user_ids) {
             in_force.extend(SelfSignature::in_force(
                 over_user_id,
-                SignatureType::is_certification,
                 Some(user_id),
+                checks,
                 &made,
                 policy,
                 now,

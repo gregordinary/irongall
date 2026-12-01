@@ -1726,30 +1726,161 @@ fn a_key_the_policy_refuses_cannot_sign() {
         Err(Reason::WeakSubkey)
     );
 
-    // A subkey of an algorithm irongall does not verify with, bound but not
-    // backed, and revoked: either would refuse it, but neither is verified,
-    // since each is hashed over the whole subkey, which irongall does not
-    // read and which may be as long as its packet.
-    let body = [&[4][..], &CREATED.to_be_bytes(), &[100], &[0x5A; 60_000]].concat();
-    let opaque = Key::with_body(&primary, &body);
-    let bound = primary
-        .sign(SignatureType::SUBKEY_BINDING, CREATED)
-        .key_flags(SIGN)
-        .over_subkey(&primary, &opaque);
-    let revoked = primary
-        .sign(SignatureType::SUBKEY_REVOCATION, CREATED + DAY)
-        .over_subkey(&primary, &opaque);
-    for signatures in [bound.clone(), [bound, revoked].concat()] {
-        let certificate = forge::certificate(&[
-            &primary.primary(),
-            &forge::user_id(USER_ID),
-            &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
-            &opaque.subkey(),
-            &signatures,
-        ]);
+    // A revocation counts before the width does, for a subkey as for a
+    // primary key.
+    let revoked = |over: &Key| {
+        primary
+            .sign(SignatureType::SUBKEY_REVOCATION, CREATED + DAY)
+            .over_subkey(&primary, over)
+    };
+    let certificate = forge::certificate(&[
+        &primary.primary(),
+        &forge::user_id(USER_ID),
+        &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
+        &rsa.subkey(),
+        &binding(&primary, &rsa, CREATED, SIGN),
+        &revoked(&rsa),
+    ]);
+    for policy in [&Policy::new(), &strict] {
+        assert_eq!(
+            judge(&certificate, &[&by_primary], policy, NOW),
+            Err(Reason::SubkeyRevoked)
+        );
+    }
+}
+
+/// The signatures placed with a subkey the policy refuses are checked over
+/// it, so that they are known to be in place and a revocation among them is
+/// found, at a bounded cost: a version 4 subkey is hashed once for their hash
+/// algorithm, however long it is, and a version 6 one, which is hashed for
+/// each of them, only if it is short enough.
+#[test]
+fn the_signatures_over_a_refused_subkey_are_checked_at_a_bounded_cost() {
+    for (version, length, checked) in [
+        (Version::V4, 32, true),
+        (Version::V4, 60_000, true),
+        (Version::V6, 32, true),
+        (Version::V6, 4096 - 10, true),
+        (Version::V6, 4096 - 9, false),
+        (Version::V6, 60_000, false),
+    ] {
+        let primary = Key::ed25519(1, version, CREATED);
+        // An algorithm irongall does not read.
+        let material = vec![0x5A; length];
+        let body = match version {
+            Version::V4 => [&[4][..], &CREATED.to_be_bytes(), &[100], &material].concat(),
+            Version::V6 => [
+                &[6][..],
+                &CREATED.to_be_bytes(),
+                &[100],
+                &u32::try_from(length).unwrap().to_be_bytes(),
+                &material,
+            ]
+            .concat(),
+        };
+        let opaque = Key::with_body(&primary, &body);
+        let bound = |created: u32| {
+            primary
+                .sign(SignatureType::SUBKEY_BINDING, created)
+                .key_flags(SIGN)
+                .over_subkey(&primary, &opaque)
+        };
+        let revoked = primary
+            .sign(SignatureType::SUBKEY_REVOCATION, CREATED + DAY)
+            .over_subkey(&primary, &opaque);
+        let judged = |signatures: &[u8]| {
+            let certificate = forge::certificate(&[
+                &primary.primary(),
+                &primary
+                    .sign(SignatureType::DIRECT_KEY, CREATED)
+                    .key_flags(CERTIFY | SIGN)
+                    .over_key(&primary),
+                &opaque.subkey(),
+                signatures,
+            ]);
+            let (judged, work) = work::of(|| standings(&certificate, NOW));
+            assert!(judged[0].is_ok());
+            (judged[1], work)
+        };
+        let many: Vec<u8> = (0..20).flat_map(|at| bound(CREATED + at)).collect();
+        let (judged_many, work) = judged(&many);
+        assert_eq!(judged_many, Err(Reason::WeakSubkey));
+        assert_eq!(work.operations, if checked { 21 } else { 1 });
+        let once = body.len() as u64;
+        // Beside the subkey, some two hundred octets for each signature.
+        let bound_on = match (version, checked) {
+            (Version::V4, _) => once + 21 * 200,
+            (Version::V6, true) => 20 * once + 21 * 200,
+            (Version::V6, false) => 21 * 200,
+        };
+        assert!(work.hashed < bound_on, "{version:?} {length} {work:?}");
+        assert_eq!(
+            judged(&[&many[..], &revoked].concat()).0,
+            Err(match checked {
+                true => Reason::SubkeyRevoked,
+                false => Reason::WeakSubkey,
+            }),
+            "{version:?} {length}"
+        );
+    }
+}
+
+/// A certificate's own bindings over the subkeys it encrypts with, and over
+/// those the policy refuses, are in place, and spend nothing of the bound on
+/// searching for what signatures out of place are over, however many subkeys
+/// it has rotated through.
+#[test]
+fn bindings_over_refused_subkeys_are_in_place() {
+    for version in [Version::V4, Version::V6] {
+        let primary = Key::ed25519(1, version, CREATED);
+        let mut packets = vec![
+            primary.primary(),
+            primary
+                .sign(SignatureType::DIRECT_KEY, CREATED)
+                .key_flags(CERTIFY | SIGN)
+                .over_key(&primary),
+        ];
+        let rotations = 25;
+        for rotation in 0..rotations {
+            let created = CREATED + rotation * DAY;
+            // A signing subkey wide enough that trying a binding over it
+            // costs as much as it can, and one the policy refuses.
+            let signing = match version {
+                Version::V4 => padded_rsa(created),
+                Version::V6 => Key::rsa(version, created),
+            };
+            let body = [
+                &[version.number()][..],
+                &created.to_be_bytes(),
+                &[100],
+                &32_u32.to_be_bytes()[..if version == Version::V6 { 4 } else { 0 }],
+                &[0x5A; 32],
+            ]
+            .concat();
+            let encrypting = Key::with_body(&primary, &body);
+            packets.extend([
+                signing.subkey(),
+                binding(&primary, &signing, created, SIGN),
+                encrypting.subkey(),
+                primary
+                    .sign(SignatureType::SUBKEY_BINDING, created)
+                    .key_flags(ENCRYPT)
+                    .over_subkey(&primary, &encrypting),
+            ]);
+        }
+        let packets: Vec<&[u8]> = packets.iter().map(Vec::as_slice).collect();
+        let certificate = forge::certificate(&packets);
         let (judged, work) = work::of(|| standings(&certificate, NOW));
-        assert_eq!(judged[1], Err(Reason::WeakSubkey));
-        assert!(work.hashed < 1000, "{work:?}");
+        for (at, standing) in judged.iter().skip(1).enumerate() {
+            let expected = match at % 2 {
+                0 => Ok(window(CREATED + at as u32 / 2 * DAY, None)),
+                _ => Err(Reason::WeakSubkey),
+            };
+            assert_eq!(*standing, expected, "{version:?} {at}");
+        }
+        // The direct-key signature, each binding, and each signing subkey's
+        // back-signature.
+        assert_eq!(work.operations, u64::from(1 + 3 * rotations));
     }
 }
 

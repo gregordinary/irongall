@@ -26,6 +26,15 @@ public API changes, since a verifier's verdicts are part of its contract.
 - A signature whose Exportable Certification or Revocable subpacket is
   neither 0 nor 1 is refused as malformed, as one whose Primary User ID is
   neither is. Earlier releases checked only its length.
+- The signatures placed with a subkey the policy refuses, such as one that
+  only encrypts, are checked over it, so they spend nothing of the bound on
+  the search for what a certificate's signatures out of place are over.
+  Earlier releases tried each over every subkey the policy accepts, and
+  refused a certificate with enough of both as
+  `Reason::UnattributedSignatures`.
+- A subkey that is revoked is refused as `Reason::SubkeyRevoked` though the
+  policy refuses it too, as a revoked primary key is refused as revoked.
+  Earlier releases gave `Reason::WeakSubkey`.
 
 ### Fixed
 

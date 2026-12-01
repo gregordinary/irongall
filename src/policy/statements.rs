@@ -30,6 +30,8 @@ use alloc::vec::Vec;
 
 use super::Policy;
 use crate::cert::Certificate;
+use crate::key::PublicKey;
+use crate::packet::Version;
 use crate::signature::{
     Over, Prefix, PrimaryChecks, Signature, SignatureType, SubjectKind, statement_kinds,
 };
@@ -42,6 +44,12 @@ const SEARCH_OCTETS: usize = 128;
 /// hashes: finishing a hash, and copying a hash's state, which every try
 /// costs however little it hashes.
 const TRY_OVERHEAD: usize = 128;
+
+/// The longest version 6 subkey, in octets, over which the signatures placed
+/// with it are checked. The keys irongall verifies with are at most about a
+/// quarter as long, and no algorithm RFC 9580 defines has longer ones in
+/// version 6.
+const MAXIMUM_CHECKED_SUBKEY: usize = 4096;
 
 /// A signature and whether irongall honors it as a certificate's statement.
 pub(super) type Statement<'a> = (&'a Signature, bool);
@@ -68,9 +76,11 @@ pub(super) struct Statements<'a> {
     /// certification revocations that withdraw one.
     pub(super) user_ids: Vec<Vec<Statement<'a>>>,
     /// Over each subkey, in the certificate's order: bindings and
-    /// revocations. `None` for a subkey the policy refuses, over which no
-    /// signature is verified.
-    pub(super) subkeys: Vec<Option<Vec<Statement<'a>>>>,
+    /// revocations. None for a subkey too long for a signature to be checked
+    /// over it: see [`is_checked_over`].
+    pub(super) subkeys: Vec<Vec<Statement<'a>>>,
+    /// The index of each subkey the policy accepts, in order.
+    accepted: Vec<usize>,
     /// Whether searching for the parts the certificate's signatures are over
     /// would take more than [`Statements::of`] allows, so that statements
     /// may have been missed.
@@ -94,11 +104,14 @@ impl<'a> Statements<'a> {
     /// placed with no part, are then tried over every other part of the kind
     /// their type is over, until one verifies, its prefix compared first: a
     /// certification or a certification revocation over each user ID, and a
-    /// subkey binding or revocation over each subkey the policy accepts. A
-    /// statement over a subkey the policy refuses restricts nothing, since
-    /// the subkey grants nothing, and each signature over a subkey is hashed
-    /// over the whole of it, which for a key irongall does not read may be as
-    /// long as its packet.
+    /// subkey binding or revocation over each subkey the policy accepts.
+    ///
+    /// A statement over a subkey the policy refuses, such as one that only
+    /// encrypts, restricts nothing, since the subkey grants nothing, so none
+    /// is searched for over it. It is still checked over it where it is placed
+    /// with it, unless the subkey is too long ([`is_checked_over`]), so that
+    /// the search is not spent on what is in place, and a revoked subkey is
+    /// known for one.
     ///
     /// Which key made a statement is its equation's to say, without the
     /// floor RFC 9580 sets on an Ed25519 signature's hash, so a statement
@@ -124,13 +137,16 @@ impl<'a> Statements<'a> {
         let mut statements = Statements {
             key: Vec::new(),
             user_ids: vec![Vec::new(); certificate.user_ids().len()],
-            subkeys: certificate
-                .subkeys()
-                .iter()
-                .map(|subkey| policy.accepts_key(subkey.key()).then(Vec::new))
-                .collect(),
+            subkeys: vec![Vec::new(); certificate.subkeys().len()],
+            accepted: Vec::new(),
             unbounded: false,
         };
+        let accepted: Vec<usize> = certificate
+            .subkeys()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, subkey)| policy.accepts_key(subkey.key()).then_some(index))
+            .collect();
         let mut displaced: Vec<Displaced<'a>> = Vec::new();
         let mut length: usize = 0;
         let mut count: usize = 0;
@@ -175,14 +191,13 @@ impl<'a> Statements<'a> {
             }
         }
         for (index, subkey) in certificate.subkeys().iter().enumerate() {
-            let accepted = statements.subkeys.get(index).is_some_and(Option::is_some);
+            let part = Part::Subkey(index);
+            let checked = is_checked_over(subkey.key());
             let over = Over::Subkey(subkey.key());
             for statement in held(subkey.signatures(), subkey.unhonored_signatures()) {
-                match accepted.then(|| checks.made_by_equation(statement.0, over)) {
-                    Some(Ok(prefix)) => {
-                        statements.push(Part::Subkey(index), placed(statement, prefix));
-                    }
-                    _ => displaced.push((statement, accepted.then_some(Part::Subkey(index)))),
+                match checked.then(|| checks.made_by_equation(statement.0, over)) {
+                    Some(Ok(prefix)) => statements.push(part, placed(statement, prefix)),
+                    _ => displaced.push((statement, checked.then_some(part))),
                 }
             }
         }
@@ -193,17 +208,18 @@ impl<'a> Statements<'a> {
             certificate,
             octets: length.saturating_mul(SEARCH_OCTETS),
             operations: count,
-            subkeys: statements
-                .subkeys
-                .iter()
-                .enumerate()
-                .filter_map(|(index, accepted)| accepted.is_some().then_some(index))
-                .collect(),
+            accepted: &accepted,
         };
         statements.unbounded = search
             .attribute(checks, &mut statements, displaced)
             .is_none();
+        statements.accepted = accepted;
         statements
+    }
+
+    /// Whether the policy accepts the subkey at `index`.
+    pub(super) fn accepts_subkey(&self, index: usize) -> bool {
+        self.accepted.binary_search(&index).is_ok()
     }
 
     /// Records `statement` as over `part`.
@@ -211,7 +227,7 @@ impl<'a> Statements<'a> {
         let statements = match part {
             Part::Key => Some(&mut self.key),
             Part::UserId(index) => self.user_ids.get_mut(index),
-            Part::Subkey(index) => self.subkeys.get_mut(index).and_then(Option::as_mut),
+            Part::Subkey(index) => self.subkeys.get_mut(index),
         };
         if let Some(statements) = statements {
             statements.push(statement);
@@ -221,7 +237,7 @@ impl<'a> Statements<'a> {
 
 /// What is left of the bound on searching for the parts a certificate's
 /// signatures are over, and the parts each kind of statement may be over.
-struct Search<'a> {
+struct Search<'a, 'p> {
     certificate: &'a Certificate,
     /// The octets the search may still hash.
     octets: usize,
@@ -230,10 +246,10 @@ struct Search<'a> {
     /// The index of each subkey the policy accepts, the only ones a
     /// statement is tried over. Every user ID is, so the certificate's own
     /// list serves for them.
-    subkeys: Vec<usize>,
+    accepted: &'p [usize],
 }
 
-impl<'a> Search<'a> {
+impl<'a> Search<'a, '_> {
     /// Tries each of the `displaced` signatures over the other parts it may
     /// be over, and records it with the one it verifies over. `None` once
     /// the bound is spent.
@@ -263,15 +279,15 @@ impl<'a> Search<'a> {
             let user_ids = user_ids
                 .get(..if over_user_ids { user_ids.len() } else { 0 })
                 .unwrap_or_default();
-            let subkeys = self
-                .subkeys
-                .get(..if over_subkeys { self.subkeys.len() } else { 0 })
+            let accepted = self
+                .accepted
+                .get(..if over_subkeys { self.accepted.len() } else { 0 })
                 .unwrap_or_default();
             let parts = user_ids
                 .iter()
                 .enumerate()
                 .map(|(index, user_id)| (Part::UserId(index), Over::UserId(user_id.value())))
-                .chain(subkeys.iter().filter_map(|&index| {
+                .chain(accepted.iter().filter_map(|&index| {
                     let subkey = self.certificate.subkeys().get(index)?;
                     Some((Part::Subkey(index), Over::Subkey(subkey.key())))
                 }));
@@ -293,6 +309,21 @@ impl<'a> Search<'a> {
             }
         }
         Some(())
+    }
+}
+
+/// Whether the signatures placed with `subkey` are checked over it, which
+/// hashes the whole of it.
+///
+/// A subkey of an algorithm irongall does not read may be as long as its
+/// packet. A version 4 subkey is hashed once for each hash algorithm,
+/// however many signatures are placed with it (see
+/// [`PrimaryChecks::made_by_equation`]), but a version 6 signature's salt
+/// precedes it, so a version 6 one is hashed for each, and is bounded.
+fn is_checked_over(subkey: &PublicKey) -> bool {
+    match subkey.version() {
+        Version::V4 => true,
+        Version::V6 => subkey.body().len() <= MAXIMUM_CHECKED_SUBKEY,
     }
 }
 

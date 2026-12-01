@@ -854,20 +854,25 @@ impl<'a> Authority<'a> {
         });
         let mut standings = Vec::with_capacity(certificate.subkeys().len().saturating_add(1));
         standings.push(primary);
-        standings.extend(certificate.subkeys().iter().zip(&statements.subkeys).map(
-            |(subkey, statements)| {
-                anchor.and_then(|lapse| {
-                    subkey_standing(
-                        &mut checks,
-                        subkey,
-                        statements.as_deref(),
-                        policy,
-                        now,
-                        lapse,
-                    )
-                })
-            },
-        ));
+        for (index, (subkey, over_subkey)) in certificate
+            .subkeys()
+            .iter()
+            .zip(&statements.subkeys)
+            .enumerate()
+        {
+            standings.push(anchor.and_then(|lapse| {
+                let accepted = statements.accepts_subkey(index);
+                subkey_standing(
+                    &mut checks,
+                    subkey,
+                    over_subkey,
+                    accepted,
+                    policy,
+                    now,
+                    lapse,
+                )
+            }));
+        }
         Authority {
             certificate,
             lapse: anchor,
@@ -1390,21 +1395,18 @@ fn primary_may_sign(version: Version, governing: &Governing<'_>) -> Result<(), R
 
 /// The window in which `subkey`'s signatures are accepted, given that its
 /// primary key's authority lapses at `lapse`, or the reason none are.
-/// `checks` is the primary key's, and `statements` those it made over the
-/// subkey, or `None` if the policy refuses the subkey, over which none is
-/// verified (see [`Statements::of`]).
+/// `checks` is the primary key's, `statements` those it made over the subkey,
+/// and `accepted` whether `policy` accepts the subkey.
 fn subkey_standing<'a>(
     checks: &mut PrimaryChecks<'a>,
     subkey: &'a Subkey,
-    statements: Option<&[Statement<'_>]>,
+    statements: &[Statement<'_>],
+    accepted: bool,
     policy: &Policy,
     now: u64,
     lapse: Option<u64>,
 ) -> Result<Window, Reason> {
     let key = subkey.key();
-    let Some(statements) = statements else {
-        return Err(Reason::WeakSubkey);
-    };
     if of_type(statements, |signature_type| {
         signature_type == SignatureType::SUBKEY_REVOCATION
     })
@@ -1412,6 +1414,9 @@ fn subkey_standing<'a>(
     .is_some()
     {
         return Err(Reason::SubkeyRevoked);
+    }
+    if !accepted {
+        return Err(Reason::WeakSubkey);
     }
     // A signature claiming to predate either key it speaks about cannot have
     // been made when it says.

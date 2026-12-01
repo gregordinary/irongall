@@ -111,7 +111,10 @@
 //!   RNP do. Sequoia and Bouncy Castle also end a line at a lone carriage
 //!   return, and a text signature they make over a text that has one does
 //!   not verify: read that way, a line feed could be replaced by a carriage
-//!   return and the signature still hold.
+//!   return and the signature still hold. A text signature verifies over no
+//!   document that is not UTF-8, since §5.2.4 has the text it is made over
+//!   encoded so. GnuPG and rPGP hash the octets whatever their encoding, and
+//!   verify it.
 //! - **Intended recipients** named in a signature's hashed area refuse it as
 //!   a signature over a document: §5.2.3.36 makes such a signature valid
 //!   only within an encrypted message sent to one of them, and irongall

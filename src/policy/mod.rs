@@ -212,13 +212,20 @@
 //!
 //! A signature over a document is accepted when it verifies with a key that
 //! may sign, rests on a hash the policy accepts, is of a type the policy
-//! accepts, names no intended recipient, is dated no later than the given
+//! accepts, is over a document of that type's encoding, names no intended
+//! recipient, is dated no later than the given
 //! time and the clock skew allow, was made within the key's window, and, if
 //! the policy requires fresh signatures, had not expired by the given time.
 //! The key's window must still be open at the given time, too: a signature's
 //! date is its signer's claim, so once a key has expired, whoever holds it
 //! could otherwise date a new signature within its life. A document pinned
 //! in the past is judged as of the time it was published.
+//!
+//! A text signature is made over text encoded in UTF-8 (RFC 9580 §5.2.4), so
+//! over a document that is not UTF-8 it is refused ([`Reason::NotUtf8`]):
+//! octets that are no text have no line endings, and a signature that held
+//! whichever way the octets before an LF were read would not fix them. A
+//! binary signature is over any octets.
 //!
 //! A signature that names its intended recipients in its hashed area (RFC
 //! 9580 §5.2.3.36) was made within an encrypted message, and is valid only
@@ -244,7 +251,7 @@ use crate::hash::HashAlgorithm;
 use crate::key::{KeyMaterial, PublicKey};
 use crate::packet::Version;
 use crate::signature::{
-    self, Over, PrimaryChecks, Signature, SignatureType, SubpacketType, Verifier,
+    self, DocumentHash, Over, PrimaryChecks, Signature, SignatureType, SubpacketType, Verifier,
 };
 use statements::{Statement, Statements};
 
@@ -417,7 +424,8 @@ impl Policy {
     /// A text signature is made over a document with its line endings made
     /// CR LF, so it verifies over every form of the document that differs
     /// only in the CRs before its LFs and at its end: it does not fix the
-    /// document's exact octets. The signer chooses the type, and the
+    /// document's exact octets. The document must be UTF-8
+    /// ([`Reason::NotUtf8`]). The signer chooses the type, and the
     /// signature's hash covers it, so no one else can change it.
     pub fn accepts_text_signatures(&self) -> bool {
         self.text_signatures
@@ -705,6 +713,10 @@ pub enum Reason {
     /// 9580 §5.2.3.36; see the [module
     /// documentation](self#a-documents-signature)).
     IntendedRecipient,
+    /// The signature is a text signature, and the document is not UTF-8,
+    /// which the text it is made over is encoded in (RFC 9580 §5.2.4; see the
+    /// [module documentation](self#a-documents-signature)).
+    NotUtf8,
 }
 
 impl fmt::Display for Reason {
@@ -777,6 +789,9 @@ impl fmt::Display for Reason {
             }
             Reason::IntendedRecipient => {
                 "the signature was made within an encrypted message, for its intended recipients"
+            }
+            Reason::NotUtf8 => {
+                "the signature is a text signature, and the document is not UTF-8 text"
             }
         })
     }
@@ -967,13 +982,17 @@ pub(crate) struct DocumentSignature {
 }
 
 impl DocumentSignature {
-    /// Judges `signature` apart from the key that made it.
-    pub(crate) fn of(signature: &Signature, policy: &Policy, now: u64) -> DocumentSignature {
+    /// Judges the signature `hash` hashed its document for, apart from the
+    /// key that made it.
+    pub(crate) fn of(hash: &DocumentHash<'_>, policy: &Policy, now: u64) -> DocumentSignature {
+        let signature = hash.signature();
         let made = u64::from(signature.creation_time());
         let refusal = if !policy.accepts_hash_of(signature) {
             Some(Reason::WeakHash)
         } else if signature.signature_type() == SignatureType::TEXT && !policy.text_signatures {
             Some(Reason::TextSignature)
+        } else if hash.check_encoding().is_err() {
+            Some(Reason::NotUtf8)
         } else if names_intended_recipients(signature) {
             Some(Reason::IntendedRecipient)
         } else if made > policy.horizon(now) {

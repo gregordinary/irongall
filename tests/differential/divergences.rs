@@ -312,6 +312,20 @@ fn each_divergence() {
         Divergence::RevocationOverKey,
     );
 
+    // A text signature over a document that is not UTF-8, and a binary one
+    // over it, on which the two agree.
+    let (key, secret) = signer(v4_ed25519);
+    let latin = b"caf\xE9\n";
+    for text in [true, false] {
+        let data = make::detached(secret, HashAlgorithm::Sha256, text, latin, 4009).unwrap();
+        let verdict = compare::verify(&only_signature(&data), key, Over::Document(latin)).unwrap();
+        if text {
+            expect(verdict, Divergence::NotUtf8);
+        } else {
+            assert_eq!(verdict, Some(Verdict::Verified));
+        }
+    }
+
     // A text signature over a document, checked over the document with CRs
     // that GnuPG drops: before a line's CR LF, and at the end.
     let (key, secret) = signer(v4_ed25519);
@@ -324,7 +338,7 @@ fn each_divergence() {
         );
     }
 
-    assert_eq!(seen.len(), 11);
+    assert_eq!(seen.len(), 12);
 }
 
 /// A subpacket of type `kind`, with a one-octet length.

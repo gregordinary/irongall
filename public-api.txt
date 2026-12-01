@@ -663,6 +663,7 @@ pub irongall::policy::Reason::KeyExpired
 pub irongall::policy::Reason::MissingBackSignature
 pub irongall::policy::Reason::MissingDirectKeySignature
 pub irongall::policy::Reason::MissingSelfSignature
+pub irongall::policy::Reason::NotUtf8
 pub irongall::policy::Reason::Postdated
 pub irongall::policy::Reason::PrimaryMayNotSign
 pub irongall::policy::Reason::SignatureExpired
@@ -810,6 +811,7 @@ pub irongall::signature::VerifyError::HashTooShort
 pub irongall::signature::VerifyError::InvalidKey
 pub irongall::signature::VerifyError::ModulusTooLong
 pub irongall::signature::VerifyError::ModulusTooShort
+pub irongall::signature::VerifyError::NotUtf8
 pub irongall::signature::VerifyError::UnsupportedAlgorithm
 pub irongall::signature::VerifyError::UnsupportedHash
 pub irongall::signature::VerifyError::UnsupportedType

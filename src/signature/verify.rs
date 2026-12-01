@@ -29,7 +29,9 @@ pub enum Subject<'a> {
     /// A line ends at an LF, with or without a CR before it, and any other
     /// CR is part of the text. A text signature also verifies over the
     /// document as GnuPG reads it, without the CRs that come before a line's
-    /// CR LF or end the document.
+    /// CR LF or end the document. It verifies over no document that is not
+    /// UTF-8, which RFC 9580 §5.2.4 has the text it is made over encoded in;
+    /// a binary signature verifies over any octets.
     Document(&'a [u8]),
     /// A key alone: for a direct-key signature (0x1F), a key revocation
     /// (0x20), and a certification revocation (0x30) that revokes a
@@ -149,6 +151,10 @@ pub enum VerifyError {
     HashPrefixMismatch,
     /// The signature is not one the key made over the subject.
     BadSignature,
+    /// The signature is a text signature, and the document is not UTF-8,
+    /// which RFC 9580 §5.2.4 has the text a text signature is made over
+    /// encoded in.
+    NotUtf8,
 }
 
 impl fmt::Display for VerifyError {
@@ -169,6 +175,7 @@ impl fmt::Display for VerifyError {
             VerifyError::InvalidKey => "key material that is not a valid key",
             VerifyError::HashPrefixMismatch => "a signature made over other data",
             VerifyError::BadSignature => "a signature the key did not make over the subject",
+            VerifyError::NotUtf8 => "a text signature over a document that is not UTF-8",
         })
     }
 }
@@ -192,7 +199,8 @@ impl VerifyError {
             | VerifyError::UnsupportedHash
             | VerifyError::HashTooShort
             | VerifyError::HashPrefixMismatch
-            | VerifyError::BadSignature => false,
+            | VerifyError::BadSignature
+            | VerifyError::NotUtf8 => false,
         }
     }
 }
@@ -241,7 +249,7 @@ impl Signature {
     ///
     /// When the signature does not verify; the error says why. Where more
     /// than one reason applies, the first of these that does is given, in
-    /// this order, and everything before the last is checked before the
+    /// this order, and everything before the last two is checked before the
     /// subject is hashed:
     ///
     /// 1. The signature's type is not made over a subject of this kind:
@@ -256,7 +264,9 @@ impl Signature {
     ///    algorithm, [`VerifyError::HashTooShort`].
     /// 4. irongall does not verify with the key's material: one of the RSA
     ///    key's bounds, or [`VerifyError::InvalidKey`].
-    /// 5. The signature is not over the subject:
+    /// 5. The subject is a document no text signature verifies over:
+    ///    [`VerifyError::NotUtf8`].
+    /// 6. The signature is not over the subject:
     ///    [`VerifyError::HashPrefixMismatch`] or
     ///    [`VerifyError::BadSignature`].
     pub fn verify(&self, key: &PublicKey, subject: Subject<'_>) -> Result<(), VerifyError> {
@@ -307,7 +317,7 @@ impl Signature {
         Ok(DocumentHash {
             signature: self,
             context: self.context()?,
-            line_endings: self.line_endings(),
+            text: self.text(),
         })
     }
 
@@ -407,11 +417,12 @@ impl Signature {
     /// The caller has checked that the signature's type is made over a
     /// subject of this kind.
     fn digests(&self, mut context: Context, subject: Subject<'_>) -> Result<Digests, VerifyError> {
-        let mut line_endings = None;
+        let mut text = None;
         match subject {
             Subject::Document(document) => {
-                line_endings = self.line_endings();
-                hash_document(&mut context, line_endings.as_mut(), document);
+                text = self.text();
+                hash_document(&mut context, text.as_mut(), document);
+                check_encoding(text.as_ref())?;
             }
             Subject::Key(key) => self.hash_key(&mut context, key)?,
             Subject::UserId { key, user_id } => {
@@ -423,7 +434,7 @@ impl Signature {
                 self.hash_key(&mut context, subkey)?;
             }
         }
-        Ok(self.finish(&context, line_endings.as_ref()))
+        Ok(self.finish(&context, text.as_ref()))
     }
 
     /// A hash context under the signature's hash algorithm, holding what
@@ -435,11 +446,11 @@ impl Signature {
     }
 
     /// The hashes of `context`, which holds the subject's data, once the
-    /// trailer follows it: for a text document, `line_endings` holds what
-    /// the document's end decides, and whether GnuPG's reading differs.
-    fn finish(&self, context: &Context, line_endings: Option<&LineEndings>) -> Digests {
-        let (context, gnupg) = match line_endings {
-            Some(line_endings) => line_endings.finish(context),
+    /// trailer follows it: for a text document, `text` holds what the
+    /// document's end decides, and whether GnuPG's reading differs.
+    fn finish(&self, context: &Context, text: Option<&Text>) -> Digests {
+        let (context, gnupg) = match text {
+            Some(text) => text.line_endings.finish(context),
             None => (context.clone(), None),
         };
         Digests {
@@ -454,11 +465,10 @@ impl Signature {
         context.finalize()
     }
 
-    /// The line-ending conversion a document passes through on its way to
-    /// the hash: for a text signature, the conversion to CR LF, and for any
-    /// other, none.
-    fn line_endings(&self) -> Option<LineEndings> {
-        (self.signature_type == SignatureType::TEXT).then(LineEndings::default)
+    /// What a document is read as on its way to the hash: for a text
+    /// signature, text, and for any other, octets as they are.
+    fn text(&self) -> Option<Text> {
+        (self.signature_type == SignatureType::TEXT).then(Text::default)
     }
 
     /// Hashes a key framed as the signature's version frames it (RFC 9580
@@ -1065,9 +1075,9 @@ pub(crate) fn check_verifying_key(key: &PublicKey) -> Result<(), VerifyError> {
 pub struct DocumentHash<'a> {
     signature: &'a Signature,
     context: Context,
-    /// For a text signature, the conversion of the document's line endings,
-    /// which carries its state from one piece to the next.
-    line_endings: Option<LineEndings>,
+    /// For a text signature, the document read as text, which carries its
+    /// state from one piece to the next.
+    text: Option<Text>,
 }
 
 impl<'a> DocumentHash<'a> {
@@ -1078,7 +1088,7 @@ impl<'a> DocumentHash<'a> {
 
     /// Passes the next piece of the document to the hash.
     pub fn update(&mut self, piece: &[u8]) {
-        hash_document(&mut self.context, self.line_endings.as_mut(), piece);
+        hash_document(&mut self.context, self.text.as_mut(), piece);
     }
 
     /// Verifies that the signature is `key`'s over the document passed so
@@ -1098,8 +1108,15 @@ impl<'a> DocumentHash<'a> {
         let value = self.signature.check_key(key)?;
         self.signature.check_hash_length()?;
         verifier.prepared()?;
+        self.check_encoding()?;
         self.signature
             .check_digests(&mut verifier, value, &self.digests())
+    }
+
+    /// Checks that the document passed so far is one the signature can be
+    /// made over: for a text signature, UTF-8.
+    pub(crate) fn check_encoding(&self) -> Result<(), VerifyError> {
+        check_encoding(self.text.as_ref())
     }
 
     /// The document passed so far, ready to be checked against one key
@@ -1115,8 +1132,7 @@ impl<'a> DocumentHash<'a> {
     /// hashed fields and trailer hashed after it, in each reading of the
     /// document.
     fn digests(&self) -> Digests {
-        self.signature
-            .finish(&self.context, self.line_endings.as_ref())
+        self.signature.finish(&self.context, self.text.as_ref())
     }
 }
 
@@ -1137,8 +1153,9 @@ pub(crate) struct DocumentChecks<'h, 'a> {
 impl DocumentChecks<'_, '_> {
     /// Checks that `key` made the signature over the document, as
     /// [`DocumentHash::verify`] does, but without the floor on the length of
-    /// an Ed25519 signature's hash: which key made it is the equation's to
-    /// say, and whether its hash is long enough the policy's (see
+    /// an Ed25519 signature's hash, and whatever the encoding of a text: which
+    /// key made it is the equation's to say, and whether its hash is long
+    /// enough, and the document one it may be over, the policy's (see
     /// [`PrimaryChecks::claim`]).
     ///
     /// The key is prepared only once the signature's hash prefix is found to
@@ -1164,12 +1181,93 @@ impl DocumentChecks<'_, '_> {
     }
 }
 
-/// Passes a piece of a document to a hash context: through `line_endings`
-/// for a text signature, and as it is for any other.
-fn hash_document(context: &mut Context, line_endings: Option<&mut LineEndings>, piece: &[u8]) {
-    match line_endings {
-        Some(line_endings) => line_endings.update(context, piece),
+/// Passes a piece of a document to a hash context: as `text` for a text
+/// signature, and as it is for any other.
+fn hash_document(context: &mut Context, text: Option<&mut Text>, piece: &[u8]) {
+    match text {
+        Some(text) => {
+            text.encoding.update(piece);
+            text.line_endings.update(context, piece);
+        }
         None => context.update(piece),
+    }
+}
+
+/// Checks that a document read as `text`, if it is, is UTF-8.
+fn check_encoding(text: Option<&Text>) -> Result<(), VerifyError> {
+    if text.is_none_or(|text| text.encoding.is_utf8()) {
+        Ok(())
+    } else {
+        Err(VerifyError::NotUtf8)
+    }
+}
+
+/// A document a text signature is made over, read in pieces of any size (RFC
+/// 9580 §5.2.4): its line endings, made CR LF on the way to the hash, and its
+/// encoding, which must be UTF-8.
+///
+/// A signature over octets that are no text would not fix them: whoever
+/// handles them could add a CR before an LF, or drop one, as though it were a
+/// line ending. In UTF-8 an LF is one wherever it is.
+#[derive(Debug, Clone, Default)]
+struct Text {
+    line_endings: LineEndings,
+    encoding: Encoding,
+}
+
+/// Whether octets passed in pieces of any size are UTF-8. A character may
+/// begin in one piece and end in another.
+#[derive(Debug, Clone, Default)]
+struct Encoding {
+    /// The octets of a character begun and not ended, its first
+    /// [`begun_length`](Self::begun_length): at most three.
+    begun: [u8; 4],
+    begun_length: usize,
+    /// Whether an octet that cannot be part of UTF-8 has been passed.
+    ill_formed: bool,
+}
+
+impl Encoding {
+    /// Passes the next piece.
+    fn update(&mut self, piece: &[u8]) {
+        let mut rest = piece;
+        // The character begun ends within four octets, or does not read.
+        while self.begun_length > 0 && !self.ill_formed {
+            let Some((&octet, after)) = rest.split_first() else {
+                return;
+            };
+            rest = after;
+            self.begin(&[octet]);
+            let begun = self.begun.get(..self.begun_length).unwrap_or_default();
+            match core::str::from_utf8(begun) {
+                Ok(_) => self.begun_length = 0,
+                Err(error) => self.ill_formed = error.error_len().is_some(),
+            }
+        }
+        if self.ill_formed {
+            return;
+        }
+        if let Err(error) = core::str::from_utf8(rest) {
+            match error.error_len() {
+                Some(_) => self.ill_formed = true,
+                None => self.begin(rest.get(error.valid_up_to()..).unwrap_or_default()),
+            }
+        }
+    }
+
+    /// Adds `octets` to the character begun.
+    fn begin(&mut self, octets: &[u8]) {
+        let free = self.begun.iter_mut().skip(self.begun_length);
+        for (slot, octet) in free.zip(octets) {
+            *slot = *octet;
+            self.begun_length = self.begun_length.saturating_add(1);
+        }
+    }
+
+    /// Whether the octets passed so far are UTF-8, to the end of their last
+    /// character.
+    fn is_utf8(&self) -> bool {
+        !self.ill_formed && self.begun_length == 0
     }
 }
 

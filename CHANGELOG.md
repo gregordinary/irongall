@@ -15,6 +15,8 @@ public API changes, since a verifier's verdicts are part of its contract.
 
 - `document::DocumentError::NoSignatures`, the reason a document is refused
   whose signature data holds no Signature packet.
+- `signature::VerifyError::NotUtf8` and `policy::Reason::NotUtf8`, the reason
+  a text signature is refused over a document that is not UTF-8.
 
 ### Changed
 
@@ -127,6 +129,11 @@ public API changes, since a verifier's verdicts are part of its contract.
   again for each certificate that holds the key that made it, so a signature
   with many, by a key that many trusted certificates hold, cost the two
   multiplied.
+- A text signature verifies over no document that is not UTF-8, which RFC
+  9580 §5.2.4 has the text it is made over encoded in. Earlier releases
+  hashed the octets whatever they were, so a text signature over a file that
+  is no text, such as an archive, verified over it with CRs added before its
+  LFs, or dropped. A binary signature verifies over any octets, as before.
 
 ## [0.2.0] - 2026-11-13
 

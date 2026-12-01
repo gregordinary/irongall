@@ -880,6 +880,56 @@ fn a_policy_may_refuse_text_signatures() {
     }
 }
 
+/// A text signature over a document that is not UTF-8 is refused, as its key's
+/// and for that, after its hash and a policy that accepts no text signature,
+/// and before its date.
+#[test]
+fn a_text_signature_over_octets_that_are_not_utf8_is_refused() {
+    let (primary, subkey) = (ed25519(1), ed25519(2));
+    let keyring = Keyring::new([archive(&primary, &subkey)]);
+    let judged = |signing: forge::Signing<'_>, document: &[u8], policy: &Policy| {
+        let signature = forge::read(&signing.over_document(document));
+        keyring
+            .verify(policy, NOW, core::slice::from_ref(&signature), document)
+            .map(|verified| verified.key().fingerprint())
+            .map_err(|refusal| (refusal.reason(), refusal.key()))
+    };
+    let made = Ok(subkey.public().fingerprint());
+    let refused = |reason: Reason| Err((reason, Some(subkey.public().fingerprint())));
+    let default = Policy::new();
+    let text = || subkey.sign(SignatureType::TEXT, SIGNED);
+    let binary = || subkey.sign(SignatureType::BINARY, SIGNED);
+    for octets in [&b"caf\xE9\n"[..], b"\x1F\x8B\x08\n", "caf\u{e9}".as_bytes()] {
+        let is_text = core::str::from_utf8(octets).is_ok();
+        let expected = if is_text {
+            made
+        } else {
+            refused(Reason::NotUtf8)
+        };
+        assert_eq!(judged(text(), octets, &default), expected);
+        assert_eq!(judged(binary(), octets, &default), made);
+        let no_text = default.clone().with_text_signatures(false);
+        assert_eq!(
+            judged(text(), octets, &no_text),
+            refused(Reason::TextSignature)
+        );
+        let no_hash = default.clone().with_hash(HashAlgorithm::SHA384, false);
+        assert_eq!(
+            judged(text().hash(HashAlgorithm::SHA384), octets, &no_hash),
+            refused(Reason::WeakHash)
+        );
+        let late = subkey.sign(SignatureType::TEXT, 4_000_000_000);
+        assert_eq!(
+            judged(late, octets, &default),
+            refused(if is_text {
+                Reason::Postdated
+            } else {
+                Reason::NotUtf8
+            })
+        );
+    }
+}
+
 /// A signature that names its intended recipients in its hashed area was
 /// made within an encrypted message, and is refused over a document, by a
 /// primary key and by a subkey, whatever recipient it names. Named only in

@@ -222,7 +222,7 @@ impl Keyring {
                     // certificate's keys, in this order, so one is there.
                     let standing = authority.standing(index).unwrap_or(Err(Reason::Unverified));
                     let judged =
-                        judged.get_or_insert_with(|| DocumentSignature::of(signature, policy, now));
+                        judged.get_or_insert_with(|| DocumentSignature::of(hash, policy, now));
                     match judged.accept(standing, now) {
                         Ok(()) => {
                             return Ok(Verified {

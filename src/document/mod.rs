@@ -173,7 +173,8 @@ pub fn cleartext(input: &[u8]) -> Result<Cleartext, DocumentError> {
 /// A binary signature (0x00) is made over the file's exact octets, and a
 /// text signature (0x01) over the file with its line endings made CR LF, so
 /// a text signature verifies over every form of the file that differs only
-/// in the CRs before its LFs and at its end. The signer chooses the type. A
+/// in the CRs before its LFs and at its end, if the file is UTF-8, and over
+/// no file that is not. The signer chooses the type. A
 /// caller verifying a file whose every octet counts refuses text signatures
 /// with [`Policy::with_text_signatures`].
 ///

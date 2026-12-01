@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use alloc::{format, vec};
 
 use super::{
-    LineEndings, Over, Prefix, PrimaryChecks, Subject, SubjectKind, Verifier, VerifyError, kinds,
-    statement_kinds,
+    Encoding, LineEndings, Over, Prefix, PrimaryChecks, Subject, SubjectKind, Verifier,
+    VerifyError, kinds, statement_kinds,
 };
 use crate::cert::{self, Certificate};
 use crate::hash::{Context, Digest, HashAlgorithm, HashFunction as _, Sha256};
@@ -1128,4 +1128,131 @@ fn a_back_signature_is_checked_as_verify_checks_it() {
     // By its maker, over the maker: two types, three hashes, but two for an
     // Ed25519 subkey.
     assert_eq!(verified, 2 * 2 * 2 * (2 + 2 + 3));
+}
+
+/// Whether `pieces` are UTF-8, passed one after another.
+fn utf8(pieces: &[&[u8]]) -> bool {
+    let mut encoding = Encoding::default();
+    for piece in pieces {
+        encoding.update(piece);
+    }
+    encoding.is_utf8()
+}
+
+/// A text is UTF-8, or is not, however it is cut into pieces: a character may
+/// begin in one and end in another, and one that never ends is not one.
+#[test]
+fn a_text_is_utf8_however_it_is_cut() {
+    let mut rng = Rng::new(6);
+    // Characters of one to four octets, and octets that are none: a lone
+    // continuation, an overlong form, a surrogate, a value past the last
+    // character, and an octet UTF-8 never holds.
+    let fragments: [&[u8]; 13] = [
+        b"a",
+        b"\r\n",
+        "\u{e9}".as_bytes(),
+        "\u{20ac}".as_bytes(),
+        "\u{1f980}".as_bytes(),
+        "\u{10ffff}".as_bytes(),
+        b"\xE9",
+        b"\x80",
+        b"\xC0\xAF",
+        b"\xED\xA0\x80",
+        b"\xF4\x90\x80\x80",
+        b"\xFF",
+        b"\xF0\x9F\xA6",
+    ];
+    let mut well_formed = 0;
+    for case in 0..2000 {
+        // Half of the texts hold no fragment that is ill formed.
+        let choices = if case % 2 == 0 { 6 } else { fragments.len() };
+        let text: Vec<u8> = (0..rng.below(8))
+            .flat_map(|_| fragments[rng.below(choices)].to_vec())
+            .collect();
+        let expected = core::str::from_utf8(&text).is_ok();
+        well_formed += usize::from(expected);
+        assert_eq!(utf8(&[&text]), expected, "{text:02X?}");
+        assert_eq!(
+            utf8(&text.chunks(1).collect::<Vec<_>>()),
+            expected,
+            "{text:02X?}"
+        );
+        for first in 0..=text.len() {
+            let second = first + rng.below(text.len() - first + 1);
+            let pieces = [&text[..first], &text[first..second], &text[second..]];
+            assert_eq!(utf8(&pieces), expected, "{pieces:02X?}");
+        }
+    }
+    assert!((1000..1800).contains(&well_formed), "{well_formed}");
+    // A character whose end never comes, and one whose does.
+    assert!(!utf8(&[b"a\xE2\x82"]));
+    assert!(utf8(&[b"a\xE2\x82", b"", b"\xAC"]));
+    assert!(!utf8(&[b"a\xE2\x82", b"a"]));
+    // Once ill formed, nothing that follows mends it.
+    assert!(utf8(&[b"\xE9", b"\xA9\x80"]));
+    assert!(!utf8(&[b"\xE9(", b"\xA9\x80"]));
+    assert!(!utf8(&[b"\xC3(", b"plain"]));
+}
+
+/// A text signature verifies over no document that is not UTF-8, whole or in
+/// pieces, though its key made it over those octets; a binary one verifies
+/// over any. What else refuses the signature is reported before it, but for
+/// its not being over the document.
+#[test]
+fn a_text_signature_is_over_utf8() {
+    let created = 1_700_000_000;
+    for key in [
+        forge::Key::rsa(Version::V4, created),
+        forge::Key::ed25519(1, Version::V4, created),
+        forge::Key::ed25519(1, Version::V6, created),
+    ] {
+        let other = forge::Key::ed25519(2, key.public().version(), created);
+        for (document, is_text) in [
+            (&b""[..], true),
+            (b"plain\n", true),
+            ("caf\u{e9}\n\u{1f980}".as_bytes(), true),
+            (b"caf\xE9\n", false),
+            (b"PK\x03\x04\n\x80\r\n", false),
+            ("caf\u{e9}".as_bytes().split_last().unwrap().1, false),
+        ] {
+            for signature_type in [SignatureType::TEXT, SignatureType::BINARY] {
+                let signature =
+                    forge::read(&key.sign(signature_type, created).over_document(document));
+                let verifies = is_text || signature_type == SignatureType::BINARY;
+                let expected = match verifies {
+                    true => Ok(()),
+                    false => Err(VerifyError::NotUtf8),
+                };
+                let subject = Subject::Document(document);
+                assert_eq!(signature.verify(key.public(), subject), expected);
+                for cut in 0..=document.len() {
+                    let mut hash = signature.document_hash().unwrap();
+                    hash.update(&document[..cut]);
+                    hash.update(&document[cut..]);
+                    assert_eq!(hash.verify(key.public()), expected);
+                    // Which key made it, the equation says.
+                    assert_eq!(hash.checks().made_by(key.public(), true), Ok(()));
+                }
+                // Over another text, and by another key.
+                let altered = forge::read(&forge::with_prefix_inverted(
+                    &key.sign(signature_type, created).over_document(document),
+                ));
+                assert_eq!(
+                    altered.verify(key.public(), subject),
+                    Err(match verifies {
+                        true => VerifyError::HashPrefixMismatch,
+                        false => VerifyError::NotUtf8,
+                    })
+                );
+                let mismatch = signature.verify(other.public(), subject);
+                if key.public().algorithm() != other.public().algorithm() {
+                    assert_eq!(mismatch, Err(VerifyError::AlgorithmMismatch));
+                } else if verifies {
+                    assert_eq!(mismatch, Err(VerifyError::BadSignature));
+                } else {
+                    assert_eq!(mismatch, Err(VerifyError::NotUtf8));
+                }
+            }
+        }
+    }
 }

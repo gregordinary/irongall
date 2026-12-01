@@ -687,7 +687,7 @@ impl<'a> Over<'a> {
 /// so a reason their verdicts on a signature differ, or a reason only one of
 /// them reads a packet.
 ///
-/// Of the verdicts, the first six are irongall refusing what rPGP verifies;
+/// Of the verdicts, the first seven are irongall refusing what rPGP verifies;
 /// framing and encoding, the next two, go either way; and the three after
 /// are rPGP refusing what irongall verifies. Of the readings, the first
 /// ten are irongall refusing to frame or read what rPGP reads, and the
@@ -716,6 +716,10 @@ pub(crate) enum Divergence {
     /// The Ed25519 signature's R is a point of small order, which irongall
     /// refuses as libsodium does.
     SmallOrderR,
+    /// A text signature over a document that is not UTF-8, which RFC 9580
+    /// §5.2.4 has the text a text signature is made over encoded in. rPGP
+    /// hashes the octets as they are.
+    NotUtf8,
     /// The subject holds a key of a version other than the signature's.
     /// irongall frames a key in a signature's hash by the signature's
     /// version, as RFC 9580 §5.2.4 says; rPGP frames it by the key's.
@@ -948,6 +952,9 @@ fn refused(
                 None
             }
         }
+        VerifyError::NotUtf8 => (signature.irongall.signature_type() == SignatureType::TEXT
+            && matches!(over, Over::Document(document) if std::str::from_utf8(document).is_err()))
+        .then_some(Divergence::NotUtf8),
         _ => None,
     };
     explained.ok_or_else(|| "no divergence explains it".to_string())

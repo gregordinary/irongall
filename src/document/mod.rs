@@ -8,12 +8,13 @@
 //! over, in a file of its own; [`detached`] reads such a file, armored or
 //! binary, into a [`Detached`].
 //!
-//! The signatures are then checked with [`Signature::verify`] over
-//! [`Subject::Document`], or, for a document too large to hold whole, with
-//! [`Signature::document_hash`]:
+//! Whether a document is signed by a key the caller trusts is then
+//! [`Keyring::verify`]'s to say, which succeeds only once a signature verifies
+//! and is accepted under a policy:
 //!
 //! ```
-//! use irongall::signature::Subject;
+//! use irongall::keyring::Keyring;
+//! use irongall::policy::Policy;
 //! use irongall::{armor, cert, document};
 //!
 //! // The cleartext signed message of RFC 9580 Appendix A.6.
@@ -56,13 +57,20 @@
 //! # -----END PGP PUBLIC KEY BLOCK-----
 //! # ";
 //! # let data = armor::decode(certificate.as_bytes())?.into_data();
-//! # let certificate = cert::certificates(&data).next().unwrap()?;
-//! let key = certificate.primary();
-//! for signature in message.signatures() {
-//!     signature.verify(key, Subject::Document(message.text()))?;
-//! }
+//! let keyring: Keyring = cert::certificates(&data).collect::<Result<_, _>>()?;
+//!
+//! // 2022-12-14 00:00:00 UTC, the day after the message was signed.
+//! let now = 1_670_976_000;
+//! keyring.verify(&Policy::new(), now, message.signatures(), message.text())?;
 //! # Ok::<(), Box<dyn core::error::Error>>(())
 //! ```
+//!
+//! A signature is checked with one key, and nothing about it judged, by
+//! [`Signature::verify`] over [`Subject::Document`], or, for a document too
+//! large to hold whole, with [`Signature::document_hash`]. A caller that
+//! checks signatures so requires that one verifies, rather than that none
+//! fails: reading succeeds though every signature was passed over, and the
+//! signatures then are none.
 //!
 //! # What is read
 //!
@@ -82,13 +90,16 @@
 //!   which are passed over (RFC 9580 §4.3 and §10.4). Any other packet, such
 //!   as the literal data of an inline-signed message, or a Trust packet,
 //!   which belongs to a keyring, refuses the input (§10).
+//!   Data that holds no Signature packet is refused too, since a detached
+//!   signature is one or more of them (§10.4).
 //! - A signature that does not read is passed over, and the others read
-//!   without it, as RFC 9580 §5.2.5 requires. So is a signature of a type
-//!   that is not made over the document: a cleartext signed message holds
-//!   text signatures (§7.1), and a detached signature is a binary or a text
-//!   signature. The reasons are kept: [`Cleartext::skipped`] and
-//!   [`Detached::skipped`].
+//!   without it, as RFC 9580 §5.2.5 requires, though none is left. So is a
+//!   signature of a type that is not made over the document: a cleartext
+//!   signed message holds text signatures (§7.1), and a detached signature
+//!   is a binary or a text signature. The reasons are kept:
+//!   [`Cleartext::skipped`] and [`Detached::skipped`].
 //!
+//! [`Keyring::verify`]: crate::keyring::Keyring::verify
 //! [`Signature::document_hash`]: crate::signature::Signature::document_hash
 //! [`Signature::verify`]: crate::signature::Signature::verify
 //! [`Subject::Document`]: crate::signature::Subject::Document
@@ -145,7 +156,8 @@ impl Cleartext {
 /// When the input is not exactly one well-formed cleartext signed message, as
 /// [`DocumentError::Armor`], or its signature block holds something other
 /// than signatures, or its packets are malformed, as
-/// [`DocumentError::Packet`].
+/// [`DocumentError::Packet`], or it holds no Signature packet, as
+/// [`DocumentError::NoSignatures`].
 pub fn cleartext(input: &[u8]) -> Result<Cleartext, DocumentError> {
     let (text, block) = armor::decode_cleartext(input)?;
     let (signatures, skipped) = signatures(block.data(), &[SignatureType::TEXT])?;
@@ -196,7 +208,8 @@ impl Detached {
 ///
 /// When armored input is not exactly one well-formed armored block, as
 /// [`DocumentError::Armor`], or the data holds something other than
-/// signatures, or its packets are malformed, as [`DocumentError::Packet`].
+/// signatures, or its packets are malformed, as [`DocumentError::Packet`],
+/// or it holds no Signature packet, as [`DocumentError::NoSignatures`].
 pub fn detached(input: &[u8]) -> Result<Detached, DocumentError> {
     // Every packet header sets the high bit of its first octet, and no
     // armor does.
@@ -225,7 +238,7 @@ const DOCUMENT_TYPES: &[SignatureType] = &[SignatureType::BINARY, SignatureType:
 fn signatures(
     data: &[u8],
     types: &[SignatureType],
-) -> Result<(Vec<Signature>, Vec<PacketError>), PacketError> {
+) -> Result<(Vec<Signature>, Vec<PacketError>), DocumentError> {
     let (mut packets, mut long_enough) = (0_usize, 0_usize);
     for packet in packet::packets(data).map_while(Result::ok) {
         if packet.tag() == Tag::SIGNATURE {
@@ -248,8 +261,11 @@ fn signatures(
                 Err(error) => skipped.push(error),
             },
             tag if tag.is_passed_over() => {}
-            _ => return Err(packet.error(PacketErrorKind::UnexpectedType)),
+            _ => return Err(packet.error(PacketErrorKind::UnexpectedType).into()),
         }
+    }
+    if packets == 0 {
+        return Err(DocumentError::NoSignatures);
     }
     Ok((signatures, skipped))
 }
@@ -264,6 +280,11 @@ pub enum DocumentError {
     /// framing is malformed. The offset is in the binary data: for armored
     /// input, the data the armor decodes to.
     Packet(PacketError),
+    /// The signature data holds no Signature packet, where RFC 9580 §10.4
+    /// requires one or more: it is empty, or holds only packets passed over
+    /// in any sequence. Data whose every signature was passed over is not
+    /// such data, and is read.
+    NoSignatures,
 }
 
 impl fmt::Display for DocumentError {
@@ -271,6 +292,7 @@ impl fmt::Display for DocumentError {
         match self {
             DocumentError::Armor(error) => error.fmt(f),
             DocumentError::Packet(error) => error.fmt(f),
+            DocumentError::NoSignatures => f.write_str("signature data that holds no signature"),
         }
     }
 }

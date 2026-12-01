@@ -159,6 +159,7 @@ pub fn irongall::cert::certificates(&[u8]) -> irongall::cert::Certificates<'_>
 pub mod irongall::document
 #[non_exhaustive] pub enum irongall::document::DocumentError
 pub irongall::document::DocumentError::Armor(irongall::armor::ArmorError)
+pub irongall::document::DocumentError::NoSignatures
 pub irongall::document::DocumentError::Packet(irongall::packet::PacketError)
 impl core::convert::From<irongall::armor::ArmorError> for irongall::document::DocumentError
 pub fn irongall::document::DocumentError::from(irongall::armor::ArmorError) -> irongall::document::DocumentError

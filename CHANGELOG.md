@@ -11,11 +11,27 @@ public API changes, since a verifier's verdicts are part of its contract.
 
 ## [Unreleased]
 
+### Added
+
+- `document::DocumentError::NoSignatures`, the reason a document is refused
+  whose signature data holds no Signature packet.
+
+### Changed
+
+- `document::cleartext` and `document::detached` refuse signature data that
+  holds no Signature packet, as `DocumentError::NoSignatures`: RFC 9580
+  §10.4 makes a detached signature one or more of them. Earlier releases
+  read it as a document with no signatures. Data whose every signature is
+  passed over still reads, with the reasons kept.
+
 ### Fixed
 
 - SHA-384 and SHA-512 count their input past 2^64 octets, as the 128-bit
   length their padding ends with requires. Earlier releases counted it
   modulo 2^64, which no input reaches.
+- The `document` module's example verifies with `Keyring::verify`. The
+  earlier one returned success for any document whose signatures were all
+  passed over, since it required only that none failed.
 
 ## [0.2.0] - 2026-11-13
 

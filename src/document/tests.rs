@@ -46,6 +46,10 @@ fn message(headers: &str, body: &[u8], data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
+/// A Signature packet that does not read, for a test of what surrounds the
+/// signatures.
+const UNREAD: &[u8] = &[0xC2, 0x00];
+
 /// The signature packets of GnuPG's text signature over `document.txt`.
 fn gnupg_text_signature() -> Vec<u8> {
     vector_bytes("gnupg/text.sig")
@@ -152,14 +156,14 @@ fn the_text_is_read_as_gnupg_reads_it() {
             b"-----BEGIN PGP SIGNATURE-----",
         ),
     ] {
-        let message = cleartext(&message("", body, &[])).unwrap();
+        let message = cleartext(&message("", body, UNREAD)).unwrap();
         assert_eq!(message.text(), text, "{body:?}");
     }
 
     // An empty text needs no line at all.
     let input = format!(
         "-----BEGIN PGP SIGNED MESSAGE-----\n\n{}",
-        signature_block(&[])
+        signature_block(UNREAD)
     );
     assert_eq!(cleartext(input.as_bytes()).unwrap().text(), b"");
 }
@@ -189,8 +193,11 @@ fn a_dash_must_be_escaped() {
     }
     // Trailing whitespace on the line that opens the signature block is not
     // significant, as on any armor line.
-    let input = b"-----BEGIN PGP SIGNED MESSAGE-----\n\nfoo\n-----BEGIN PGP SIGNATURE----- \t\r\n\n-----END PGP SIGNATURE-----\n";
-    assert_eq!(cleartext(input).unwrap().text(), b"foo");
+    let input = format!(
+        "-----BEGIN PGP SIGNED MESSAGE-----\n\nfoo\n{}",
+        signature_block(UNREAD).replacen("-----\n", "----- \t\r\n", 1)
+    );
+    assert_eq!(cleartext(input.as_bytes()).unwrap().text(), b"foo");
 }
 
 /// Only `Hash` headers may precede the text, and each must list hash
@@ -424,6 +431,31 @@ fn signature_packets_are_kept_or_passed_over() {
         assert_eq!(error.kind(), PacketErrorKind::UnexpectedType);
     }
 
+    // Every Signature packet passed over, whether for its type or because it
+    // does not read: the reasons are kept, and no signature is.
+    for passed_over in [&critical[..], &retyped(0x13), UNREAD] {
+        let data = [&filler[..], passed_over, &filler].concat();
+        let read = detached(&data).unwrap();
+        assert_eq!((read.signatures().len(), read.skipped().len()), (0, 1));
+        let read = cleartext(&message("", b"foo", &data)).unwrap();
+        assert_eq!((read.signatures().len(), read.skipped().len()), (0, 1));
+    }
+    // No Signature packet at all: not a detached signature (RFC 9580 §10.4),
+    // nor a cleartext message's.
+    for data in [&filler[..], &filler[..5]] {
+        assert_eq!(detached(data), Err(DocumentError::NoSignatures));
+        assert_eq!(
+            detached(signature_block(data).as_bytes()),
+            Err(DocumentError::NoSignatures)
+        );
+    }
+    for data in [&filler[..], &filler[..5], &[]] {
+        assert_eq!(
+            cleartext(&message("", b"foo", data)),
+            Err(DocumentError::NoSignatures)
+        );
+    }
+
     // A framing failure: the signature cut short.
     let cut = &text[..text.len() - 1];
     let Err(DocumentError::Packet(error)) = detached(cut) else {
@@ -495,4 +527,6 @@ fn errors_say_where() {
         error.to_string(),
         "User ID packet, offset 0: not a packet of the type expected"
     );
+    let error = cleartext(&message("", b"x", &[])).unwrap_err();
+    assert_eq!(error.to_string(), "signature data that holds no signature");
 }

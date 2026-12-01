@@ -552,6 +552,39 @@ fn the_work_of_trying_a_signature_does_not_multiply() {
     );
 }
 
+/// A copy altered where no signature covers it is weighed with the intact one,
+/// and can have the certificate refused: a self-signature whose hash prefix is
+/// not its hash's is one irongall does not honor, and as new as the one it was
+/// made from. Combined with any number of intact copies, in any order, it
+/// refuses, and it widens nothing.
+#[test]
+fn an_altered_copy_can_have_a_certificate_refused() {
+    for version in [Version::V4, Version::V6] {
+        let primary = Key::ed25519(1, version, CREATED);
+        let direct = primary
+            .sign(SignatureType::DIRECT_KEY, CREATED)
+            .key_flags(0x03)
+            .over_key(&primary);
+        let copy = |direct: &[u8]| forge::certificate(&[&primary.primary(), direct]);
+        let intact = copy(&direct);
+        let altered = copy(&forge::with_prefix_inverted(&direct));
+        let signature = [forge::read(
+            &primary
+                .sign(SignatureType::BINARY, SIGNED)
+                .over_document(DOCUMENT),
+        )];
+        assert!(verify(&Keyring::new([intact.clone()]), &signature).is_ok());
+        for copies in [
+            vec![altered.clone()],
+            vec![intact.clone(), altered.clone()],
+            vec![altered.clone(), intact.clone(), intact.clone()],
+        ] {
+            let refusal = verify(&Keyring::new(copies), &signature).unwrap_err();
+            assert_eq!(refusal.reason(), Reason::UnhonoredSelfSignature);
+        }
+    }
+}
+
 /// A version 4 signature may write its integers with leading zero octets, 8 KB
 /// of them each, and reading one passes over them. A signature that names no
 /// issuer is tried with every key, and its material is read once for all of

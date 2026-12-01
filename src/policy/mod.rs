@@ -73,14 +73,15 @@
 //!   names is none of the self-signatures over its object, what it withdraws
 //!   irongall cannot tell, and rather than withdraw one or not, it refuses the
 //!   certificate while a self-signature it may have been meant for, one no
-//!   newer than it, governs. A self-signature that says it is not revocable is
-//!   not withdrawn (§5.2.3.20), whether it grants or restricts; a key or subkey
-//!   revocation counts all the same. A self-signature that is no longer valid
-//!   neither grants nor restricts, and the newest of the older ones that still
-//!   are governs in its place; a user ID with none is no longer bound to the
-//!   key, and says nothing about it. A certification revocation that has
-//!   itself expired may have ceased to withdraw what it did, so it refuses the
-//!   certificate in the same way, rather than withdraw it or not.
+//!   newer than it that may be revoked, governs. A self-signature that says it
+//!   is not revocable is not withdrawn (§5.2.3.20), whether it grants or
+//!   restricts; a key or subkey revocation counts all the same. A
+//!   self-signature that is no longer valid neither grants nor restricts, and
+//!   the newest of the older ones that still are governs in its place; a user
+//!   ID with none is no longer bound to the key, and says nothing about it. A
+//!   certification revocation that has itself expired may have ceased to
+//!   withdraw what it did, so it refuses the certificate in the same way,
+//!   rather than withdraw it or not.
 //! - A self-signature's expiration is its own to state only if irongall
 //!   honors it and it rests on a hash on which it may grant, as set out
 //!   below. One it does not honor, or over a hash it refuses, does not
@@ -155,6 +156,16 @@
 //! meant it for themselves alone, so it grants nothing to anyone else, and
 //! passing over it would let an older statement govern in its place. A
 //! back-signature that says so gives no consent.
+//!
+//! Failing closed lets anyone who handles a certificate have it refused: by
+//! altering what no signature covers in a self-signature that governs, or by
+//! adding user IDs to it, as above. A keyring given a copy so altered beside an
+//! intact one ([`Keyring::new`](crate::keyring::Keyring::new)) refuses it too,
+//! since every signature either copy holds is weighed. Nothing, in turn, shows
+//! what has been removed from a certificate: whoever supplies one can leave
+//! out a revocation, or a self-signature newer than those it holds, and it is
+//! judged by what it holds. A keyring's certificates are therefore to come
+//! from sources trusted not to alter them.
 //!
 //! An Ed25519 signature over a hash shorter than 256 bits never verifies
 //! (RFC 9580 §5.2.3.3 and §5.2.3.4), but its equation still establishes the

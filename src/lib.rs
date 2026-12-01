@@ -237,8 +237,9 @@
 //!   Signature Target subpacket its hash covers, withdraws that signature
 //!   alone (§5.2.3.33), where GnuPG and Sequoia do not read the subpacket.
 //!   The hash it holds is read as the one the signature is made over. One
-//!   that names a signature that is not there refuses the certificate, unless
-//!   a newer self-signature over its object governs.
+//!   that names a signature that is not there refuses the certificate while a
+//!   self-signature it may have been meant for governs: one no newer than it,
+//!   over the same object, that does not say it is not revocable.
 //!
 //! The [`policy`] module sets out how a certificate and a signature are
 //! judged, and the [`document`] module how signed documents are read.

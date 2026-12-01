@@ -104,8 +104,10 @@ impl Keyring {
     /// certificate obtained at different times, are combined into one, as
     /// though their packets had been read together: every signature either
     /// holds is weighed, so a revocation that one holds is not lifted by
-    /// another that lacks it. The parts that were passed over are those of
-    /// both, each with its offset in the input it was read from.
+    /// another that lacks it. A copy altered where no signature covers it is
+    /// weighed too, and can have the certificate refused (see the
+    /// [`policy`] module). The parts that were passed over are those of both,
+    /// each with its offset in the input it was read from.
     ///
     /// Nothing is judged here: a revoked or expired certificate is kept, and
     /// refused, with its reason, when it signs.

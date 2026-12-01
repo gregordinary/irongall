@@ -11,8 +11,9 @@ documents and detached data, checked against certificates read from a keyring.
 It implements its own hashing, RSA, and Ed25519 verification, contains no
 `unsafe` code, and needs nothing from its platform but an allocator. It judges
 what a signature is worth as well as whether it verifies: which algorithms are
-trusted, whether the signing key was in force when it signed, and whether a
-subkey was ever granted the authority to sign.
+trusted, whether the signing key's certificate grants it the authority to sign
+as of the time it is judged at, and whether the signature is dated within the
+key's life.
 
 It verifies only. It does not sign, generate keys, or encrypt.
 

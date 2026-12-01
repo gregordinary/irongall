@@ -70,15 +70,14 @@
 //! that names as its issuer a key in the keyring irongall does not verify
 //! with, such as a DSA key, and otherwise that nothing verified.
 //!
-//! Each signature is hashed once, over the document and its own hashed
-//! fields, however many keys it is tried with, the issuers it names are
-//! gathered once, and what the policy asks of the signature itself is read
-//! once, so that the work of trying it grows with the keys tried and with the
-//! signature, not with the two multiplied. A key it is tried
-//! with costs a public-key operation only if the two octets of its hash the
-//! signature carries are those of the hash. A certificate's own
-//! signatures are verified only once one of its keys has made a signature on
-//! the document.
+//! Each signature is hashed once, over the document and its own hashed fields,
+//! however many keys it is tried with, the issuers it names are gathered once,
+//! and what the policy asks of the signature itself is read once, so that the
+//! work of trying it grows with the keys tried and with the signature, not
+//! with the two multiplied. A key it is tried with costs a public-key
+//! operation only if the two octets of its hash the signature carries are
+//! those of the hash. A certificate's own signatures are verified only once
+//! one of its keys has made a signature on the document.
 
 #[cfg(test)]
 mod tests;

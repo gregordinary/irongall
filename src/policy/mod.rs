@@ -37,21 +37,21 @@
 //! placed with, its equation is checked whatever its prefix.
 //!
 //! That search is bounded by the certificate's size. A certificate as its
-//! maker wrote it places each of its own statements where it verifies, so
-//! what is searched are the certifications other keys made over its user
-//! IDs, each tried over every user ID, and whatever has been inserted or
+//! maker wrote it places each of its own statements where it verifies, so what
+//! is searched are the certifications other keys made over its user IDs, each
+//! tried over every user ID, those its own key made over a part irongall does
+//! not read, such as a user attribute, and whatever has been inserted or
 //! moved. Judging a certificate hashes at most 128 octets in the search for
-//! each octet of the certificate's signatures, and checks by its equation
-//! no more signatures there than the certificate holds. A certificate that
-//! needs more grants nothing ([`Reason::UnattributedSignatures`]), since a
-//! statement the search did not reach might restrict it. Certifications by
-//! other keys stay within the bound unless the certificate has scores of
-//! user IDs and almost nothing but such certifications. A user ID needs no
-//! signature, though, so anyone who handles a certificate can add user IDs
-//! until it needs more, and it then grants nothing, alone or combined with
-//! another copy of itself. GnuPG drops a user ID that carries no
-//! self-signature when it imports a certificate, so a certificate exported
-//! from a GnuPG keyring holds none.
+//! each octet of the certificate's signatures, and checks by its equation no
+//! more signatures there than the certificate holds. A certificate that needs
+//! more grants nothing ([`Reason::UnattributedSignatures`]), since a statement
+//! the search did not reach might restrict it. Such certifications stay within
+//! the bound unless the certificate has scores of user IDs and almost nothing
+//! but them. A user ID needs no signature, though, so anyone who handles a
+//! certificate can add user IDs until it needs more, and it then grants
+//! nothing, alone or combined with another copy of itself. GnuPG drops a user
+//! ID that carries no self-signature when it imports a certificate, so a
+//! certificate exported from a GnuPG keyring holds none.
 //!
 //! - A certificate grants nothing if its primary key has revoked itself, for
 //!   whatever reason and from whatever time, or if the policy does not accept
@@ -68,18 +68,18 @@
 //!   primary key withdraws it with a certification revocation over the same
 //!   object, made no earlier than it (§5.2.1.13) and no later than the given
 //!   time: one dated later describes a state not yet in effect, as such a
-//!   self-signature does. One that names in its hashed area the signature it
-//!   revokes withdraws that one alone (§5.2.3.33); if what it names is none
-//!   of the self-signatures over its object, what it withdraws irongall
-//!   cannot tell, and it refuses the certificate rather than withdraw one or
-//!   not. A self-signature that says it is not revocable is
-//!   not withdrawn (§5.2.3.20), whether it grants or restricts; a key or
-//!   subkey revocation counts all the same. One that is no longer valid
-//!   neither grants nor restricts, and the newest of the older ones that
-//!   still are governs in its place; a user ID with none is no longer bound
-//!   to the key, and says nothing about it. A certification revocation that
-//!   has itself expired may have ceased to withdraw what it did, so it
-//!   refuses the certificate rather than withdraw it or not.
+//!   self-signature does. A revocation that names in its hashed area the
+//!   signature it revokes withdraws that one alone (§5.2.3.33); if what it
+//!   names is none of the self-signatures over its object, what it withdraws
+//!   irongall cannot tell, and it refuses the certificate rather than withdraw
+//!   one or not. A self-signature that says it is not revocable is not
+//!   withdrawn (§5.2.3.20), whether it grants or restricts; a key or subkey
+//!   revocation counts all the same. A self-signature that is no longer valid
+//!   neither grants nor restricts, and the newest of the older ones that still
+//!   are governs in its place; a user ID with none is no longer bound to the
+//!   key, and says nothing about it. A certification revocation that has
+//!   itself expired may have ceased to withdraw what it did, so it refuses the
+//!   certificate rather than withdraw it or not.
 //! - A self-signature's expiration is its own to state only if irongall
 //!   honors it and it rests on a hash on which it may grant, as set out
 //!   below. One it does not honor, or over a hash it refuses, does not
@@ -130,25 +130,25 @@
 //! Every rule above fails closed: a statement found as above that restricts
 //! what a certificate grants is never passed over for a reason of irongall's
 //! own where passing over it would lift the restriction. The statements
-//! irongall cannot attribute to any key are set out below. So the policy's
-//! hash algorithms apply to the bindings and back-signatures that grant a
-//! subkey its authority, where refusing one refuses the subkey, and to the
-//! self-signatures over the primary key and the certification revocations
-//! that withdraw them, where refusing one that governs or withdraws refuses
-//! the certificate rather than let an older self-signature, perhaps with a
-//! longer life, govern in its place. They do not apply to key and subkey
-//! revocations, where refusing one would leave a revoked key in force. For
-//! the same reason, a signature irongall does not honor still revokes if it
-//! is a revocation, and refuses the certificate or the subkey if it is a
-//! self-signature or binding that governs, or withdraws one. irongall does
-//! not honor a signature that carries a critical subpacket it does not
-//! implement, or that is malformed only where verifying it does not look: a
-//! subpacket of the wrong form, an embedded signature or an unhashed area
-//! that does not read, octets after its material, or an integer of its
-//! material whose length is not written as RFC 9580 requires (§3.2). Nor does
-//! it honor a certificate's statement whose hash prefix is not its hash's
-//! (§5.2.3.6). Most of these are covered by no signature, so passing over
-//! such a signature would let anyone who handles the certificate lift a
+//! irongall cannot attribute, to a key or to what they are over, are set out
+//! below. So the policy's hash algorithms apply to the bindings and
+//! back-signatures that grant a subkey its authority, where refusing one
+//! refuses the subkey, and to the self-signatures over the primary key and the
+//! certification revocations that withdraw them, where refusing one that
+//! governs or withdraws refuses the certificate rather than let an older
+//! self-signature, perhaps with a longer life, govern in its place. They do
+//! not apply to key and subkey revocations, where refusing one would leave a
+//! revoked key in force. For the same reason, a signature irongall does not
+//! honor still revokes if it is a revocation, and refuses the certificate or
+//! the subkey if it is a self-signature or binding that governs, or withdraws
+//! one. irongall does not honor a signature that carries a critical subpacket
+//! it does not implement, or that is malformed only where verifying it does
+//! not look: a subpacket of the wrong form, an embedded signature or an
+//! unhashed area that does not read, octets after its material, or an integer
+//! of its material whose length is not written as RFC 9580 requires (§3.2).
+//! Nor does it honor a certificate's statement whose hash prefix is not its
+//! hash's (§5.2.3.6). Most of these are covered by no signature, so passing
+//! over such a signature would let anyone who handles the certificate lift a
 //! restriction by changing them. Nor, last, does it honor a statement that
 //! says it is not exportable (§5.2.3.19), marked critical or not: its maker
 //! meant it for themselves alone, so it grants nothing to anyone else, and
@@ -169,6 +169,12 @@
 //! newer self-signature or binding does not keep an older one from
 //! governing. RFC 9580 forbids making a signature over either hash (§9.5),
 //! and making a version 3 signature (§5.2).
+//!
+//! A statement over a user attribute, or over a user ID longer than 2048
+//! octets, cannot be found either, since irongall does not read what it is
+//! over (see [`cert`](crate::cert)), so it too is passed over whatever it
+//! states: where another user ID grants signing, or states no expiration, a
+//! restriction stated over such a part alone does not hold.
 //!
 //! A self-signature over the primary key made before 1 February 2023 over
 //! SHA-1, and a certification revocation made before then over it, are the
@@ -196,6 +202,26 @@
 //! the policy accepts. A certificate stripped of its other user IDs is,
 //! however, bound by it alone, with no expiration.
 //!
+//! # The time a grant holds from
+//!
+//! A certificate is judged as of the given time, by the statements then in
+//! force, and what it grants a key it grants for every signature dated in the
+//! key's window, which begins when the key was created, not when the
+//! certificate first granted it anything: a key allowed to sign, or a subkey
+//! bound, years after its creation has its window from its creation, and a
+//! signature dated before the grant is accepted.
+//!
+//! What a certificate granted at an earlier date is not something it can be
+//! relied on to show. GnuPG writes a renewed self-signature in place of the
+//! one it renews, so a certificate commonly holds the newest alone, and a rule
+//! that asked for a grant as of the signature's date would refuse every
+//! document older than the newest renewal. Nor would it bind the key's holder,
+//! who writes the date. What bounds a signature is that its key is granted
+//! signing now, that a subkey has itself consented to its binding, and that
+//! the signature is dated within the key's life. A document judged as of the
+//! time it was published is judged by what its signer's certificate, in the
+//! copy given, states as of then.
+//!
 //! # A back-signature's expiration
 //!
 //! A binding covers the back-signature it embeds only if the back-signature
@@ -213,13 +239,13 @@
 //! A signature over a document is accepted when it verifies with a key that
 //! may sign, rests on a hash the policy accepts, is of a type the policy
 //! accepts, is over a document of that type's encoding, names no intended
-//! recipient, is dated no later than the given
-//! time and the clock skew allow, was made within the key's window, and, if
-//! the policy requires fresh signatures, had not expired by the given time.
-//! The key's window must still be open at the given time, too: a signature's
-//! date is its signer's claim, so once a key has expired, whoever holds it
-//! could otherwise date a new signature within its life. A document pinned
-//! in the past is judged as of the time it was published.
+//! recipient, is dated no later than the given time and the clock skew allow,
+//! was made within the key's window, and, if the policy requires fresh
+//! signatures, had not expired by the given time. The key's window must still
+//! be open at the given time, too: a signature's date is its signer's claim,
+//! so once a key has expired, whoever holds it could otherwise date a new
+//! signature within its life. A document pinned in the past is judged as of
+//! the time it was published.
 //!
 //! A text signature is made over text encoded in UTF-8 (RFC 9580 §5.2.4), so
 //! over a document that is not UTF-8 it is refused ([`Reason::NotUtf8`]):
@@ -572,8 +598,8 @@ impl fmt::Debug for Hashes {
 /// to its hashes too (see the [module documentation](self)).
 const SELF_SIGNATURE_HASHES_FROM: u32 = 1_675_209_600;
 
-/// When a key's signatures are accepted: those made from when its authority
-/// begins until it lapses, and judged before it lapses.
+/// When a key's signatures are accepted: those dated from its creation until
+/// its authority lapses, and judged before it lapses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     created: u32,
@@ -581,9 +607,11 @@ pub struct Window {
 }
 
 impl Window {
-    /// When the key's authority begins, in seconds since the Unix epoch: the
-    /// key's creation, or for a subkey made before its primary key, the
-    /// primary key's. The earliest a signature by the key is accepted.
+    /// When the window begins, in seconds since the Unix epoch: the key's
+    /// creation, or for a subkey made before its primary key, the primary
+    /// key's. The earliest a signature by the key is accepted, whenever the
+    /// certificate first granted the key the right to sign (see the [module
+    /// documentation](self#the-time-a-grant-holds-from)).
     pub fn created(&self) -> u32 {
         self.created
     }
@@ -629,9 +657,8 @@ pub enum Reason {
     /// The signature is dated after the time it is judged at, by more than
     /// the policy's clock skew: it claims a time not yet reached.
     Postdated,
-    /// The signature is dated before the key that made it had authority:
-    /// before the key was created, or, for a subkey, before its primary key
-    /// was.
+    /// The signature is dated before the key that made it was created, or,
+    /// for a subkey, before its primary key was.
     BeforeKeyCreation,
     /// The signature was made after the authority of the key that made it
     /// had lapsed.
@@ -818,14 +845,14 @@ impl<'a> Authority<'a> {
     ///
     /// This verifies the certificate's signatures, each with the key that
     /// would have made it whatever issuer it names: at most one public-key
-    /// operation for each signature the certificate holds, over the part it
-    /// is placed with, two for a certification revocation that follows a
-    /// user ID, which may be over the user ID or over the primary key alone,
-    /// and one for each back-signature embedded in a governing subkey
-    /// binding, with the subkey. The search for what the signatures that are not over the part they are
-    /// placed with are over adds at most one more for each signature, and
-    /// hashes at most 128 octets for each octet of them (see the [module
-    /// documentation](self)).
+    /// operation for each signature the certificate holds, over the part it is
+    /// placed with, two for a certification revocation that follows a user ID,
+    /// which may be over the user ID or over the primary key alone, and one
+    /// for each back-signature embedded in a governing subkey binding, with
+    /// the subkey. The search for what the signatures that are not over the
+    /// part they are placed with are over adds at most one more for each
+    /// signature, and hashes at most 128 octets for each octet of them (see
+    /// the [module documentation](self)).
     ///
     /// A signature of the primary key's version and algorithm reaches its
     /// public-key operation over the part it is placed with, whatever its
@@ -833,22 +860,22 @@ impl<'a> Authority<'a> {
     /// public, so anyone can give a signature the prefix that lets it reach
     /// one in the search too. A certificate of uncertain origin, such as a
     /// copy from a keyserver, can therefore make judging it cost up to three
-    /// public-key operations for each of its signatures, which can be as
-    /// short as 20 octets under an RSA primary key, 22 under an EdDSALegacy
-    /// one, and 82 under an Ed25519 one: a certification revocation after a
-    /// user ID is checked over the user ID, over the primary key alone, and
-    /// in the search over another user ID. For each megabyte of such
-    /// signatures, that is about 2 seconds under an Ed25519 primary key, 3
-    /// under an RSA-2048 one, and 7 under an EdDSALegacy one, and it grows
-    /// with an RSA key's width and exponent: about 11 seconds under a 4096-bit
-    /// key and 45 under an 8192-bit key, with the exponent 65537, and about
-    /// 2.5 minutes under an 8192-bit key with the largest exponent irongall
-    /// accepts, 2^33 - 1. A back-signature, which anyone can add to a
-    /// binding's unhashed area, costs one operation with its subkey: a third
-    /// of what a signature as short costs with a primary key of the subkey's
-    /// algorithm and width. Such a certificate can also hold user IDs added
-    /// without a signature until the search exceeds its bound, and grant
-    /// nothing. [`Keyring::verify`](crate::keyring::Keyring::verify) judges a
+    /// public-key operations for each of its signatures, which can be as short
+    /// as 20 octets under an RSA primary key, 22 under an EdDSALegacy one, and
+    /// 82 under an Ed25519 one: a certification revocation after a user ID is
+    /// checked over the user ID, over the primary key alone, and in the search
+    /// over another user ID. For each megabyte of such signatures, that is
+    /// about 2 seconds under an Ed25519 primary key, 3 under an RSA-2048 one,
+    /// and 7 under an EdDSALegacy one, and it grows with an RSA key's width
+    /// and exponent: about 11 seconds under a 4096-bit key and 45 under an
+    /// 8192-bit key, with the exponent 65537, and about 2.5 minutes under an
+    /// 8192-bit key with the largest exponent irongall accepts, 2^33 - 1. A
+    /// back-signature, which anyone can add to a binding's unhashed area,
+    /// costs one operation with its subkey: a third of what a signature as
+    /// short costs with a primary key of the subkey's algorithm and width.
+    /// Such a certificate can also hold user IDs added without a signature
+    /// until the search exceeds its bound, and grant nothing.
+    /// [`Keyring::verify`](crate::keyring::Keyring::verify) judges a
     /// certificate only once one of its keys has made a signature on the
     /// document.
     pub fn new(certificate: &'a Certificate, policy: &Policy, now: u64) -> Authority<'a> {
@@ -1512,22 +1539,21 @@ fn subkey_standing<'a>(
 /// expiration the binding does not cover; or
 /// [`Reason::MissingBackSignature`] if the binding embeds none that counts.
 ///
-/// A back-signature counts if it is a primary key binding (0x19) that
-/// verifies as `subkey`'s over the two keys, does not say it is not
-/// exportable, rests on a hash the policy accepts, and is dated within
-/// `made`: no earlier than the creation of the
-/// later of the two keys, since a signature claiming to predate the keys it
-/// speaks about cannot have been made when it says, and no later than the
-/// time judged at and the clock skew, since consent dated later is not yet
-/// given. The back-signature is the subkey holder's consent to the binding,
-/// without which any certificate could adopt a signing key it does not hold
-/// and present that key's signatures as its own (RFC 9580 §5.2.1.8). Its
-/// expiration bounds the consent, and where several count, the earliest
+/// A back-signature counts if it is a primary key binding (0x19) that verifies
+/// as `subkey`'s over the two keys, does not say it is not exportable, rests
+/// on a hash the policy accepts, and is dated within `made`: no earlier than
+/// the creation of the later of the two keys, since a signature claiming to
+/// predate the keys it speaks about cannot have been made when it says, and no
+/// later than the time judged at and the clock skew, since consent dated later
+/// is not yet given. The back-signature is the subkey holder's consent to the
+/// binding, without which any certificate could adopt a signing key it does
+/// not hold and present that key's signatures as its own (RFC 9580 §5.2.1.8).
+/// Its expiration bounds the consent, and where several count, the earliest
 /// expiration governs, so one added beside another extends nothing. An
-/// expiration holds only where the binding covers the back-signature, in
-/// its hashed area, so a binding whose back-signature in the unhashed area
-/// states one is refused rather than bounded by it (see [the
-/// back-signature's expiration](self#a-back-signatures-expiration)).
+/// expiration holds only where the binding covers the back-signature, in its
+/// hashed area, so a binding whose back-signature in the unhashed area states
+/// one is refused rather than bounded by it (see [the back-signature's
+/// expiration](self#a-back-signatures-expiration)).
 fn back_signature_lapse<'a>(
     binding: &Signature,
     checks: &mut PrimaryChecks<'a>,

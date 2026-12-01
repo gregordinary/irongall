@@ -55,6 +55,14 @@ public API changes, since a verifier's verdicts are part of its contract.
   search for what the signatures out of place are over, than the certificate
   holds, as documented. Earlier releases could check one more before they
   refused the certificate.
+- The README and the crate documentation say what is judged of a signing
+  key: what its certificate grants it as of the time judged at. They said
+  that it was in force when it signed, which a signature dated before its
+  key was first allowed to sign did not need. The `policy` module documents
+  the time a grant holds from, and the Conformance section lists it.
+- The Conformance section lists that user IDs longer than 2048 octets and
+  user attributes are passed over, and that what is stated over one does not
+  restrict.
 
 ### Security
 

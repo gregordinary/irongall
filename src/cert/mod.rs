@@ -111,6 +111,8 @@
 //!   certification of a user ID is verified over the whole of it, so without
 //!   a bound, judging a certificate would cost the length of a user ID times
 //!   the number of signatures over it. GnuPG reads no longer user ID either.
+//!   What such a certification states, the [`policy`](crate::policy) cannot
+//!   weigh, as it cannot what one over a user attribute does.
 //!
 //! A certificate is refused whole, and the keyring read on from the next
 //! certificate, when it does not begin with a Public Key packet, when its

@@ -579,18 +579,17 @@ pub(crate) enum Prefix {
 /// statements, one after another.
 ///
 /// This answers what [`Signature::verify`] answers, for a subject that begins
-/// with the primary key, through the same checks and the same framing, but
-/// for the floor on an Ed25519 signature's hash (see
-/// [`claim`](Self::claim)), and, through
-/// [`made_by_equation`](Self::made_by_equation), for the hash prefix. It is
-/// kept apart because judging a certificate may check one statement over
+/// with the primary key, through the same checks and the same framing, but for
+/// the floor on an Ed25519 signature's hash (see [`claim`](Self::claim)), and,
+/// through [`made_by_equation`](Self::made_by_equation), for the hash prefix.
+/// It is kept apart because judging a certificate may check one statement over
 /// several of its parts, and every statement over each part: a version 4
 /// signature hashes nothing before the primary key, so the key is hashed here
 /// once for each hash algorithm, and each check hashes only what follows it.
-/// The statements placed with one part are checked one after another, so
-/// for version 4 the part is hashed once for each hash algorithm too,
-/// however many statements are placed with it. The key is prepared for its
-/// arithmetic once, for every equation.
+/// The statements placed with one part are checked one after another, so for
+/// version 4 the part is hashed once for each hash algorithm too, however many
+/// statements are placed with it. The key is prepared for its arithmetic once,
+/// for every equation.
 #[derive(Debug)]
 pub(crate) struct PrimaryChecks<'k> {
     primary: Verifier<'k>,

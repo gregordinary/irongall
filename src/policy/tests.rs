@@ -4552,6 +4552,109 @@ fn signatures_made_in_the_same_second_are_combined_restrictively() {
     }
 }
 
+/// What a certificate grants a key, as of the time judged at, it grants from
+/// the key's creation: a signature dated before its key was first allowed to
+/// sign, or its subkey first bound, is accepted once it is, and judged as of
+/// a time before that, is not.
+#[test]
+fn a_grant_holds_from_its_keys_creation() {
+    let (primary, subkey) = (ed25519(1), ed25519(2));
+    let granted = CREATED + TWO_YEARS;
+    let certificate = forge::certificate(&[
+        &primary.primary(),
+        &forge::user_id(USER_ID),
+        &certification(&primary, CREATED, Some(CERTIFY), None),
+        &certification(&primary, granted, Some(CERTIFY | SIGN), None),
+        &subkey.subkey(),
+        &binding(&primary, &subkey, granted, SIGN),
+    ]);
+    for (key, reason) in [
+        (&primary, Reason::PrimaryMayNotSign),
+        (&subkey, Reason::UnboundSubkey),
+    ] {
+        for dated in [CREATED, granted - 1, granted] {
+            let document = signed(key, dated);
+            assert_eq!(
+                verdict(&certificate, &[&document]),
+                Ok(key.public().fingerprint())
+            );
+            let exact = Policy::new().with_clock_skew(0);
+            assert_eq!(
+                judge(&certificate, &[&document], &exact, u64::from(granted) - 1),
+                Err(reason)
+            );
+        }
+    }
+    // The same without what the newer statements superseded, as a copy of the
+    // certificate may lack.
+    let newest = forge::certificate(&[
+        &primary.primary(),
+        &forge::user_id(USER_ID),
+        &certification(&primary, granted, Some(CERTIFY | SIGN), None),
+        &subkey.subkey(),
+        &binding(&primary, &subkey, granted, SIGN),
+    ]);
+    assert_eq!(standings(&newest, NOW), standings(&certificate, NOW));
+    assert_eq!(standings(&newest, NOW), [Ok(window(CREATED, None)); 2]);
+}
+
+/// A user ID longer than irongall reads, and a user attribute, bind nothing,
+/// and what is stated over one restricts nothing, while a user ID irongall
+/// reads binds the key.
+#[test]
+fn what_is_stated_over_an_unread_part_is_not_weighed() {
+    let primary = ed25519(1);
+    let grant = certification(&primary, CREATED, Some(CERTIFY | SIGN), None);
+    let name = |length: usize| "x".repeat(length);
+    // Denying signing and expiring the key, over a user ID of each length.
+    let over = |length: usize| {
+        let denying = primary
+            .sign(SignatureType::POSITIVE_CERTIFICATION, CREATED)
+            .key_flags(CERTIFY)
+            .over_user_id(&primary, &name(length));
+        [forge::user_id(&name(length)), denying].concat()
+    };
+    // And over a user attribute, which is hashed as a user ID is, after
+    // another octet (RFC 9580 §5.2.4).
+    let attribute = [0x05, 0x01, 0x00];
+    let data = [
+        &hashed_key(primary.public().body())[..],
+        &[0xD1, 0, 0, 0, 3],
+        &attribute,
+    ]
+    .concat();
+    let over_attribute = [
+        forge::packet(Tag::USER_ATTRIBUTE, &attribute),
+        primary
+            .sign(SignatureType::POSITIVE_CERTIFICATION, CREATED)
+            .key_flags(CERTIFY)
+            .over(&data),
+    ]
+    .concat();
+    let judged = |part: &[u8], named: bool| {
+        let user_id = forge::user_id(USER_ID);
+        let mut parts = vec![primary.primary(), part.to_vec()];
+        if named {
+            parts.extend([user_id, grant.clone()]);
+        }
+        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        standings(&forge::certificate(&parts), NOW)[0]
+    };
+    for (part, read) in [
+        (over(2048), true),
+        (over(2049), false),
+        (over_attribute, false),
+    ] {
+        let (alone, beside) = if read {
+            (Reason::PrimaryMayNotSign, Err(Reason::PrimaryMayNotSign))
+        } else {
+            (Reason::MissingSelfSignature, Ok(window(CREATED, None)))
+        };
+        assert_eq!(judged(&part, false), Err(alone));
+        assert_eq!(judged(&part, true), beside);
+    }
+}
+
 /// A signature dated after the time judged at, by more than the clock skew
 /// the policy tolerates, claims a time not yet reached: as a document's
 /// signature it is refused, as a self-signature it does not govern, and as a

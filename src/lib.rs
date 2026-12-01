@@ -5,8 +5,9 @@
 //! documents and detached data, checked against certificates read from a
 //! keyring, with no dependencies and no `unsafe` code. It judges what a
 //! signature is worth as well as whether it verifies: which algorithms are
-//! trusted, whether the signing key was in force when it signed, and whether
-//! a subkey was ever granted the authority to sign.
+//! trusted, whether the signing key's certificate grants it the authority to
+//! sign as of the time it is judged at, and whether the signature is dated
+//! within the key's life.
 //!
 //! Verifying a Debian `InRelease` file against the archive's keyring:
 //!
@@ -152,6 +153,18 @@
 //!   more. A self-signature irongall does not honor, or over a hash it
 //!   refuses, does not expire, since what it leaves unread may restrict the
 //!   key.
+//! - **A grant reaches back** to its key's creation. A certificate is judged
+//!   as of one time, and what it grants a key then it grants for signatures
+//!   of any date in the key's life, as GnuPG has it: one dated before its key
+//!   was first allowed to sign, or its subkey first bound, is accepted.
+//!   Sequoia judges the key as of the signature's date. The [`policy`] module
+//!   sets out why.
+//! - **User IDs longer than 2048 octets and user attributes** are passed
+//!   over, though RFC 9580 bounds a user ID's length nowhere (§5.11) and
+//!   defines the other (§5.12). A self-signature over either binds nothing,
+//!   and one that states key flags or an expiration restricts nothing, where
+//!   one over a user ID irongall reads does. GnuPG reads no longer user ID,
+//!   and takes a key's flags and expiration from no attribute.
 //! - **Signatures out of place** in a certificate count over the part they
 //!   are made over. RFC 9580 §10.1 places a certification after the user ID
 //!   it certifies, and a subkey's binding or revocation after the subkey, but
@@ -167,20 +180,19 @@
 //!   which area holds an embedded signature. GnuPG and RNP place a
 //!   back-signature in the unhashed area and give it no expiration of its
 //!   own.
-//! - **Old SHA-1 self-signatures**, made over a primary key before
-//!   1 February 2023, grant what they state, though a policy refuses SHA-1
-//!   elsewhere. RFC 9580 §9.5 forbids validating a recent signature that
-//!   depends on SHA-1, and discourages validating an old one; GnuPG
-//!   validates both. Many keys in use, archive signing keys among them, were
-//!   self-signed over SHA-1 alone before that date. A governing
-//!   self-signature made since must rest on a hash the policy accepts, or
-//!   it refuses its certificate, as a governing subkey binding over such a
-//!   hash refuses its subkey. A certification revocation is held to the same
-//!   date, since withdrawing a self-signature can lift a restriction. The
-//!   exception is SHA-1's alone: another hash a policy refuses, it refuses
-//!   whenever the signature was made. What
-//!   the exception risks, a chosen-prefix collision, the [`policy`] module
-//!   sets out. A policy may refuse the exception, as §9.5 recommends
+//! - **Old SHA-1 self-signatures**, made over a primary key before 1 February
+//!   2023, grant what they state, though a policy refuses SHA-1 elsewhere. RFC
+//!   9580 §9.5 forbids validating a recent signature that depends on SHA-1,
+//!   and discourages validating an old one; GnuPG validates both. Many keys in
+//!   use, archive signing keys among them, were self-signed over SHA-1 alone
+//!   before that date. A governing self-signature made since must rest on a
+//!   hash the policy accepts, or it refuses its certificate, as a governing
+//!   subkey binding over such a hash refuses its subkey. A certification
+//!   revocation is held to the same date, since withdrawing a self-signature
+//!   can lift a restriction. The exception is SHA-1's alone: another hash a
+//!   policy refuses, it refuses whenever the signature was made. What the
+//!   exception risks, a chosen-prefix collision, the [`policy`] module sets
+//!   out. A policy may refuse the exception, as §9.5 recommends
 //!   ([`Policy::with_old_self_signature_hashes`](policy::Policy::with_old_self_signature_hashes)).
 //! - **Ed25519 signatures over a short hash**, one under 256 bits, never
 //!   verify, as RFC 9580 §5.2.3.3 and §5.2.3.4 require; GnuPG makes and

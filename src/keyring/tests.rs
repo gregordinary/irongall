@@ -309,6 +309,14 @@ fn a_signature_naming_a_key_irongall_does_not_verify_with() {
             Reason::Unverified
         );
     }
+    // Of several such keys, the one the first signature names.
+    let keys = [(&one, &dsa), (&rsa, &narrow)].map(|(like, body)| Key::with_body(like, body));
+    let keyring: Keyring = keys.iter().map(signing).collect();
+    for (first, other) in [(&keys[0], &keys[1]), (&keys[1], &keys[0])] {
+        let refusal = verify(&keyring, &[good(first), good(other)]).unwrap_err();
+        assert_eq!(refusal.reason(), Reason::UnsupportedKey);
+        assert_eq!(refusal.key(), Some(first.public().fingerprint()));
+    }
     // The same shape with a key irongall verifies with.
     let keyring = Keyring::new([signing(&one)]);
     assert_eq!(

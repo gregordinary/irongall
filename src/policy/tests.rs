@@ -1145,30 +1145,69 @@ fn a_defective_newest_binding_refuses_rather_than_reviving_a_superseded_one() {
 }
 
 /// Two bindings made in the same second, one of which irongall does not
-/// honor: neither is newer, and the tie fails closed, whichever comes first.
+/// honor, or rests on a hash the policy refuses, or does not grant signing:
+/// neither is newer, and the tie fails closed, whichever comes first.
 #[test]
 fn a_tie_between_bindings_fails_closed() {
-    let (primary, subkey) = (ed25519(1), ed25519(2));
-    let honored = binding(&primary, &subkey, CREATED, SIGN);
-    let unhonored = primary
-        .sign(SignatureType::SUBKEY_BINDING, CREATED)
-        .key_flags(SIGN)
-        .embed(&back_signature(&primary, &subkey, CREATED))
-        .critical_notation()
-        .over_subkey(&primary, &subkey);
-    for bindings in [[&honored, &unhonored], [&unhonored, &honored]] {
-        let certificate = forge::certificate(&[
-            &primary.primary(),
-            &forge::user_id(USER_ID),
-            &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
-            &subkey.subkey(),
-            bindings[0],
-            bindings[1],
-        ]);
-        assert_eq!(
-            standings(&certificate, NOW)[1],
-            Err(Reason::UnhonoredBinding)
-        );
+    let (primary, subkey) = (Key::rsa(Version::V4, CREATED), ed25519(2));
+    let sound = binding(&primary, &subkey, CREATED, SIGN);
+    let tied = |flags: u8| {
+        primary
+            .sign(SignatureType::SUBKEY_BINDING, CREATED)
+            .key_flags(flags)
+            .embed(&back_signature(&primary, &subkey, CREATED))
+    };
+    for (defective, reason) in [
+        (tied(SIGN).critical_notation(), Reason::UnhonoredBinding),
+        (tied(SIGN).hash(HashAlgorithm::SHA1), Reason::WeakBinding),
+        (tied(ENCRYPT), Reason::SubkeyMayNotSign),
+    ] {
+        let defective = defective.over_subkey(&primary, &subkey);
+        for bindings in [[&sound, &defective], [&defective, &sound]] {
+            let certificate = forge::certificate(&[
+                &primary.primary(),
+                &forge::user_id(USER_ID),
+                &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
+                &subkey.subkey(),
+                bindings[0],
+                bindings[1],
+            ]);
+            assert_eq!(standings(&certificate, NOW)[1], Err(reason));
+        }
+    }
+}
+
+/// A subkey's key expiration counts from the subkey's own creation, though its
+/// window begins no earlier than its primary key's creation does: a subkey
+/// older than its primary key lapses the sooner.
+#[test]
+fn a_subkeys_expiration_counts_from_its_own_creation() {
+    for version in [Version::V4, Version::V6] {
+        let primary = Key::ed25519(1, version, CREATED);
+        for made in [CREATED - 10 * DAY, CREATED, CREATED + 10 * DAY] {
+            let subkey = Key::ed25519(2, version, made);
+            let bound = made.max(CREATED) + DAY;
+            let certificate = forge::certificate(&[
+                &primary.primary(),
+                &primary
+                    .sign(SignatureType::DIRECT_KEY, CREATED)
+                    .key_flags(CERTIFY | SIGN)
+                    .over_key(&primary),
+                &subkey.subkey(),
+                &primary
+                    .sign(SignatureType::SUBKEY_BINDING, bound)
+                    .key_flags(SIGN)
+                    .key_expiration(20 * DAY)
+                    .embed(&back_signature(&primary, &subkey, bound))
+                    .over_subkey(&primary, &subkey),
+            ]);
+            let lapse = u64::from(made + 20 * DAY);
+            assert_eq!(
+                standings(&certificate, NOW)[1],
+                Ok(window(made.max(CREATED), Some(lapse))),
+                "{version:?} {made}"
+            );
+        }
     }
 }
 
@@ -2217,6 +2256,52 @@ fn judging_prepares_each_key_once() {
     }
 }
 
+/// A policy says what each of its rules is, and each changes alone.
+#[test]
+fn a_policy_says_what_it_holds_signatures_to() {
+    let rules = |policy: &Policy| {
+        (
+            policy.rsa_minimum_bits(),
+            policy.max_signatures(),
+            policy.requires_fresh_signatures(),
+            policy.clock_skew(),
+            policy.accepts_text_signatures(),
+            policy.accepts_old_self_signature_hashes(),
+        )
+    };
+    let default = Policy::new();
+    assert_eq!(rules(&default), (2048, 16, true, 1800, true, true));
+    assert_eq!(Policy::default(), default);
+    for (changed, expected) in [
+        (
+            default.clone().with_rsa_minimum_bits(3072),
+            (3072, 16, true, 1800, true, true),
+        ),
+        (
+            default.clone().with_max_signatures(1),
+            (2048, 1, true, 1800, true, true),
+        ),
+        (
+            default.clone().with_fresh_signatures(false),
+            (2048, 16, false, 1800, true, true),
+        ),
+        (
+            default.clone().with_clock_skew(0),
+            (2048, 16, true, 0, true, true),
+        ),
+        (
+            default.clone().with_text_signatures(false),
+            (2048, 16, true, 1800, false, true),
+        ),
+        (
+            default.clone().with_old_self_signature_hashes(false),
+            (2048, 16, true, 1800, true, false),
+        ),
+    ] {
+        assert_eq!(rules(&changed), expected);
+    }
+}
+
 #[test]
 fn a_signature_dated_before_its_key_existed_is_refused() {
     let primary = ed25519(1);
@@ -3041,13 +3126,37 @@ fn a_revocation_that_names_a_signature_withdraws_it_alone() {
                 over(revoking(later).unhashed(SubpacketType::SIGNATURE_TARGET, &names(&older)));
             assert_eq!(judged(&[&older, &newer, &unhashed]), silent);
 
-            // Two made in one second: the one named is withdrawn.
+            // Two made in one second: the one named is withdrawn, by a
+            // revocation made in that second too.
             for (first, other, expected) in [(signs, CERTIFY, denied), (CERTIFY, signs, lasting)] {
                 let first = stating(CREATED, first);
                 let other = stating(CREATED, other);
+                for revoked in [CREATED, later] {
+                    assert_eq!(
+                        judged(&[&first, &other, &naming(revoked, &names(&first))]),
+                        expected
+                    );
+                }
+            }
+            // One made before what it names is none that cannot be told, where
+            // what it names has expired and an older one governs, either.
+            let expired = over(
+                primary
+                    .sign(
+                        match object {
+                            Some(_) => SignatureType::POSITIVE_CERTIFICATION,
+                            None => SignatureType::DIRECT_KEY,
+                        },
+                        CREATED + DAY,
+                    )
+                    .key_flags(CERTIFY)
+                    .expiration(DAY),
+            );
+            let granting = stating(CREATED, signs);
+            for revoked in [CREATED, CREATED + DAY] {
                 assert_eq!(
-                    judged(&[&first, &other, &naming(later, &names(&first))]),
-                    expected
+                    judged(&[&granting, &expired, &naming(revoked, &names(&expired))]),
+                    lasting
                 );
             }
 
@@ -3078,6 +3187,11 @@ fn a_revocation_that_names_a_signature_withdraws_it_alone() {
                 // Not for a newer self-signature than the revocation.
                 assert_eq!(judged(&[&newer, &naming(CREATED, body)]), denied);
             }
+            // Of several, the latest decides, in either order.
+            let (first, last) = (naming(CREATED, &altered), naming(later, &elsewhere));
+            for revocations in [[&first, &last], [&last, &first]] {
+                assert_eq!(judged(&[&newer, revocations[0], revocations[1]]), untold);
+            }
             // Beside one that names what is there, it refuses what it might
             // withdraw, and nothing the other did.
             let parts = [
@@ -3095,6 +3209,11 @@ fn a_revocation_that_names_a_signature_withdraws_it_alone() {
             let malformed = over(revoking(later).hashed(target, &names(&newer)[..20]));
             for revocation in [&critical, &malformed] {
                 assert_eq!(judged(&[&older, &newer, revocation]), untold);
+                // Beside one that withdraws soundly, there is nothing left
+                // for it to withdraw.
+                let sound = over(revoking(later));
+                assert_eq!(judged(&[&older, &newer, &sound, revocation]), silent);
+                assert_eq!(judged(&[&older, &newer, revocation, &sound]), silent);
             }
             let weak = over(
                 revoking(later)
@@ -3102,10 +3221,14 @@ fn a_revocation_that_names_a_signature_withdraws_it_alone() {
                     .hashed(target, &names(&newer)),
             );
             if primary.public().algorithm().signs_with_ed25519() {
-                assert_eq!(
-                    judged(&[&older, &newer, &weak]),
-                    Err(Reason::WeakSelfSignature)
-                );
+                // Alone, and beside one that cannot be told, the sounder of
+                // the two.
+                for revocations in [[&weak, &weak], [&weak, &critical], [&critical, &weak]] {
+                    assert_eq!(
+                        judged(&[&older, &newer, revocations[0], revocations[1]]),
+                        Err(Reason::WeakSelfSignature)
+                    );
+                }
             } else {
                 assert_eq!(judged(&[&older, &newer, &weak]), lasting);
             }
@@ -3381,7 +3504,8 @@ fn a_statement_that_is_not_exportable_grants_nothing() {
 /// wherever it is, and refuses as it does in place: a revoked subkey, a
 /// newer binding that withholds signing, a newer certification that
 /// shortens the key's life or withholds signing, and the withdrawal of the
-/// one certification that bound the key.
+/// one certification that bound the key. Damaged as well, where nothing
+/// covers it, it refuses as one irongall does not honor.
 #[test]
 fn a_statement_restricts_wherever_it_is_placed() {
     let mut tried = 0;
@@ -3419,6 +3543,7 @@ fn a_statement_restricts_wherever_it_is_placed() {
                     .over_subkey(&primary, &subkey),
                 1,
                 Reason::SubkeyRevoked,
+                Reason::SubkeyRevoked,
             ),
             (
                 base(true),
@@ -3428,18 +3553,21 @@ fn a_statement_restricts_wherever_it_is_placed() {
                     .over_subkey(&primary, &subkey),
                 1,
                 Reason::SubkeyMayNotSign,
+                Reason::UnhonoredBinding,
             ),
             (
                 base(true),
                 certification(&primary, later, Some(CERTIFY | SIGN), Some(TWO_YEARS)),
                 0,
                 Reason::AfterKeyExpiration,
+                Reason::UnhonoredSelfSignature,
             ),
             (
                 base(true),
                 certification_of(&primary, second, later, Some(CERTIFY), None),
                 0,
                 Reason::PrimaryMayNotSign,
+                Reason::UnhonoredSelfSignature,
             ),
             (
                 // Without a direct-key signature, so that the user IDs
@@ -3460,6 +3588,7 @@ fn a_statement_restricts_wherever_it_is_placed() {
                     Version::V4 => Reason::MissingSelfSignature,
                     Version::V6 => Reason::MissingDirectKeySignature,
                 },
+                Reason::UnhonoredSelfSignature,
             ),
         ];
         let inserted = [
@@ -3474,7 +3603,7 @@ fn a_statement_restricts_wherever_it_is_placed() {
             Key::ed25519(9, other_version(version), CREATED).subkey(),
             forge::packet(Tag::PUBLIC_SUBKEY, &[0x04, 0, 0]),
         ];
-        for (packets, restriction, document, reason) in cases {
+        for (packets, restriction, document, reason, damaged_reason) in cases {
             let parts = |packets: &[Vec<u8>]| {
                 let parts: Vec<&[u8]> = packets.iter().map(Vec::as_slice).collect();
                 forge::certificate(&parts)
@@ -3483,20 +3612,23 @@ fn a_statement_restricts_wherever_it_is_placed() {
             if version == Version::V4 || reason != Reason::MissingDirectKeySignature {
                 assert!(verdict(&parts(&packets), &[document]).is_ok(), "{reason:?}");
             }
+            let damaged = forge::with_unhashed(&restriction, |area| [area, DAMAGE[0]].concat());
             let mut rewrites = Vec::new();
-            // In place, then after each packet: moved before the parts, or
-            // after another part or its signatures.
-            for at in 1..=packets.len() {
-                let mut rewrite = packets.clone();
-                rewrite.insert(at, restriction.clone());
-                rewrites.push(rewrite);
+            for (restriction, reason) in [(restriction, reason), (damaged, damaged_reason)] {
+                // In place, then after each packet: moved before the parts, or
+                // after another part or its signatures.
+                for at in 1..=packets.len() {
+                    let mut rewrite = packets.clone();
+                    rewrite.insert(at, restriction.clone());
+                    rewrites.push((rewrite, reason));
+                }
+                for packet in &inserted {
+                    let mut rewrite = packets.clone();
+                    rewrite.extend([packet.clone(), restriction.clone()]);
+                    rewrites.push((rewrite, reason));
+                }
             }
-            for packet in &inserted {
-                let mut rewrite = packets.clone();
-                rewrite.extend([packet.clone(), restriction.clone()]);
-                rewrites.push(rewrite);
-            }
-            for rewrite in rewrites {
+            for (rewrite, reason) in rewrites {
                 assert_eq!(
                     verdict(&parts(&rewrite), &[document]),
                     Err(reason),
@@ -3519,7 +3651,7 @@ fn a_statement_restricts_wherever_it_is_placed() {
             }
         }
     }
-    assert_eq!(tried, 2 * (4 * (8 + 9) + (6 + 9)));
+    assert_eq!(tried, 2 * 2 * (4 * (8 + 9) + (6 + 9)));
 }
 
 /// A statement found away from the part it is over counts over that part,
@@ -3816,6 +3948,27 @@ fn judging_reads_each_key_and_signature_a_few_times() {
             assert!(work.material <= 4 * length as u64, "{length} {work:?}");
         }
     }
+}
+
+/// A statement found over one part is tried over no more: many that were
+/// moved, each found over the first part it is tried over, spend little of the
+/// bound on searching, however many parts there are.
+#[test]
+fn a_statement_found_is_searched_for_no_further() {
+    let primary = ed25519(1);
+    let user_ids: Vec<String> = (0..300).map(|at| format!("u{at}")).collect();
+    // Made over the second user ID, and placed after the first.
+    let moved: Vec<Vec<u8>> = (0..10)
+        .map(|at| certification_of(&primary, "u1", CREATED + at, None, None))
+        .collect();
+    let certificate = with_foreign(&primary, &user_ids, &moved);
+    let (judged, work) = work::of(|| standings(&certificate, NOW));
+    assert_eq!(judged, [Ok(window(CREATED, None))]);
+    // The primary key's two statements in place, and each moved one where it
+    // is placed and where it is found.
+    assert_eq!(work.operations, 2 + 2 * 10);
+    // Some hundred octets each time one is hashed.
+    assert!(work.hashed < 25 * 200, "{work:?}");
 }
 
 /// A signature the primary key cannot have made, of another algorithm or over

@@ -737,6 +737,7 @@ impl irongall::policy::Window
 pub fn irongall::policy::Window::contains(&self, u64) -> bool
 pub fn irongall::policy::Window::created(&self) -> u32
 pub fn irongall::policy::Window::expires(&self) -> core::option::Option<u64>
+pub fn irongall::policy::Window::is_open(&self, u64) -> bool
 impl core::marker::Freeze for irongall::policy::Window
 impl core::marker::Send for irongall::policy::Window
 impl core::marker::Sync for irongall::policy::Window

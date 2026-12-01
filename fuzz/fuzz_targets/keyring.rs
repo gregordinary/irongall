@@ -43,7 +43,7 @@ fn check(
             let window = standing.expect("the key may sign");
             let made = u64::from(verified.signature().creation_time());
             assert!(window.contains(made));
-            assert!(window.expires().is_none_or(|expires| NOW < expires));
+            assert!(window.is_open(NOW));
             assert!(made <= NOW + policy.clock_skew());
             assert!(policy.accepts_hash(verified.signature().hash_algorithm()));
             assert_eq!(

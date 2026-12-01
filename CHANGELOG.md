@@ -17,6 +17,12 @@ public API changes, since a verifier's verdicts are part of its contract.
   whose signature data holds no Signature packet.
 - `signature::VerifyError::NotUtf8` and `policy::Reason::NotUtf8`, the reason
   a text signature is refused over a document that is not UTF-8.
+- `policy::Window::is_open`, whether a key's authority has not lapsed by the
+  time its certificate is judged at. `policy::Authority` gives a key that had
+  expired by then its window, so a caller that holds a signature to
+  `Window::contains` alone accepts one the key's holder backdates; the
+  documentation says so. `keyring::Keyring::verify` refuses such a signature
+  as `Reason::KeyExpired`, as before.
 
 ### Changed
 

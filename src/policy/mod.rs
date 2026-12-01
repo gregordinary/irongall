@@ -600,7 +600,12 @@ impl fmt::Debug for Hashes {
 const SELF_SIGNATURE_HASHES_FROM: u32 = 1_675_209_600;
 
 /// When a key's signatures are accepted: those dated from its creation until
-/// its authority lapses, and judged before it lapses.
+/// its authority lapses ([`contains`](Window::contains)), and judged before it
+/// lapses ([`is_open`](Window::is_open)).
+///
+/// Neither is enough alone. A signature's date is its signer's claim, so once
+/// a key's authority has lapsed, whoever holds the key can date a new one
+/// within its window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     created: u32,
@@ -624,9 +629,21 @@ impl Window {
         self.expires
     }
 
-    /// Whether a signature made at `time` falls in the window.
+    /// Whether a signature made at `time` falls in the window. One that has
+    /// closed still contains the dates within it: see
+    /// [`is_open`](Self::is_open).
     pub fn contains(&self, time: u64) -> bool {
-        u64::from(self.created) <= time && self.expires.is_none_or(|expires| time < expires)
+        u64::from(self.created) <= time && self.is_open(time)
+    }
+
+    /// Whether the window is still open at `now`, the time its certificate is
+    /// judged at: whether the key's authority has not lapsed by then. Once it
+    /// has, no signature by the key is accepted, whenever it says it was made.
+    ///
+    /// When the window begins is not compared: it is no later than the
+    /// policy's [clock skew](Policy::clock_skew) after the time judged at.
+    pub fn is_open(&self, now: u64) -> bool {
+        self.expires.is_none_or(|expires| now < expires)
     }
 }
 
@@ -827,7 +844,14 @@ impl fmt::Display for Reason {
 
 /// What a certificate grants its keys, judged under a policy at a given
 /// time: for each key, the [`Window`] in which its signatures are accepted,
-/// or the reason none are.
+/// or the reason it grants the key none.
+///
+/// A key whose authority had lapsed by then has its window, which is closed
+/// ([`Window::is_open`]).
+///
+/// This is what a certificate grants, and not a verdict on any signature:
+/// [`Keyring::verify`](crate::keyring::Keyring::verify) holds a signature to
+/// its key's window, and to what the policy asks of the signature itself.
 ///
 /// See the [module documentation](self) for the rules.
 #[derive(Debug, Clone)]
@@ -943,7 +967,8 @@ impl<'a> Authority<'a> {
     /// the earliest of its primary key's expirations and those of the
     /// self-signatures in force over it, or `None` if nothing bounds it.
     /// Every key's window closes by then, whether or not the primary key may
-    /// sign.
+    /// sign. It may be before the time judged at: a certificate that has
+    /// lapsed is not refused, and its keys' windows are closed.
     ///
     /// # Errors
     ///
@@ -952,9 +977,13 @@ impl<'a> Authority<'a> {
         self.lapse
     }
 
-    /// Each key of the certificate with when its signatures are accepted, or
-    /// why none are: the primary key first, then each subkey in the order the
-    /// certificate holds them.
+    /// Each key of the certificate with the window its signatures are
+    /// accepted in, or why it has none: the primary key first, then each
+    /// subkey in the order the certificate holds them.
+    ///
+    /// A key that had expired by the time judged at has a window, closed by
+    /// then: [`Window::is_open`] tells it from one whose signatures are
+    /// accepted.
     pub fn signers(&self) -> impl Iterator<Item = (&'a PublicKey, Result<Window, Reason>)> + '_ {
         keys(self.certificate).zip(self.standings.iter().copied())
     }
@@ -965,7 +994,8 @@ impl<'a> Authority<'a> {
     /// among several still, the one certified most recently, or else the
     /// first. `None` if no user ID's certification is in force, or if the
     /// certificate grants nothing, for whatever reason
-    /// [`lapse`](Self::lapse) gives, such as a revoked one.
+    /// [`lapse`](Self::lapse) gives, such as a revoked one. A certificate
+    /// that has lapsed still names one.
     ///
     /// RFC 9580 §5.2.3.27 leaves the choice to the implementation when no
     /// user ID is marked; this one is stable, so one certificate always
@@ -1043,7 +1073,7 @@ impl DocumentSignature {
         if !window.contains(self.made) {
             return Err(Reason::AfterKeyExpiration);
         }
-        if window.expires.is_some_and(|expires| now >= expires) {
+        if !window.is_open(now) {
             return Err(Reason::KeyExpired);
         }
         if self.stale {

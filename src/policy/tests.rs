@@ -368,6 +368,73 @@ fn a_signature_after_the_subkey_expired_is_refused() {
     );
 }
 
+/// A key whose authority had lapsed by the time judged at has its window, and
+/// the window is closed. It still contains a signature dated within it, which
+/// verifies with the key, so a caller that combines an authority's windows
+/// with [`Signature::verify`] asks whether the window is open.
+#[test]
+fn a_lapsed_key_has_a_closed_window() {
+    for version in [Version::V4, Version::V6] {
+        let primary = Key::ed25519(1, version, CREATED);
+        let subkey = Key::ed25519(2, version, CREATED);
+        let certificate = forge::certificate(&[
+            &primary.primary(),
+            &primary
+                .sign(SignatureType::DIRECT_KEY, CREATED)
+                .key_flags(CERTIFY | SIGN)
+                .key_expiration(TWO_YEARS)
+                .over_key(&primary),
+            &forge::user_id(USER_ID),
+            &certification(&primary, CREATED, None, None),
+            &subkey.subkey(),
+            &binding(&primary, &subkey, CREATED, SIGN),
+        ]);
+        let lapse = u64::from(CREATED) + u64::from(TWO_YEARS);
+        let made = CREATED + DAY;
+        let policy = Policy::new();
+        for (now, open) in [
+            (lapse - 1, true),
+            (lapse, false),
+            (lapse + 1, false),
+            (NOW, false),
+        ] {
+            let authority = Authority::new(&certificate, &policy, now);
+            assert_eq!(authority.lapse(), Ok(Some(lapse)));
+            assert_eq!(
+                authority.primary_user_id().map(UserId::value),
+                Some(USER_ID.as_bytes())
+            );
+            for (key, (held, standing)) in [&primary, &subkey].iter().zip(authority.signers()) {
+                assert_eq!(held, key.public());
+                let standing = standing.unwrap();
+                assert_eq!(standing, window(CREATED, Some(lapse)));
+                assert_eq!(standing.is_open(now), open, "{version:?} {now}");
+                let packet = signed(key, made);
+                assert!(standing.contains(u64::from(made)));
+                assert_eq!(
+                    forge::read(&packet).verify(held, Subject::Document(DOCUMENT)),
+                    Ok(())
+                );
+                assert_eq!(
+                    judge(&certificate, &[&packet], &policy, now).map(|_| ()),
+                    if open {
+                        Ok(())
+                    } else {
+                        Err(Reason::KeyExpired)
+                    }
+                );
+            }
+        }
+    }
+    // One that nothing bounds does not close.
+    for standing in standings(&archive(&ed25519(1), &ed25519(2)), NOW) {
+        assert!(standing.unwrap().is_open(u64::MAX));
+    }
+    // An open window says nothing of when it began.
+    assert!(window(CREATED, None).is_open(0));
+    assert!(!window(CREATED, None).contains(u64::from(CREATED) - 1));
+}
+
 /// A key that has expired verifies nothing, not even a signature dated
 /// within its life: a signature's date is its signer's claim, so the key's
 /// holder could otherwise make new ones dated before the expiration. The

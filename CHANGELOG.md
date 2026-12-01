@@ -55,6 +55,11 @@ public API changes, since a verifier's verdicts are part of its contract.
   SHA-1, which the default policy refuses elsewhere; earlier releases
   applied it to every hash a caller refused with `Policy::with_hash`. The
   default policy's verdicts are unchanged.
+- A version 6 certificate's primary key may sign only if its direct-key
+  signature grants it the right to. Earlier releases let a user ID's
+  certification grant it where the direct-key signature stated no key
+  flags, though RFC 9580 §5.2.3.10 applies a certification's subpackets to
+  its user ID. A user ID still restricts the key.
 
 ## [0.2.0] - 2026-11-13
 

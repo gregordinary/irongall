@@ -77,7 +77,12 @@
 //!   self-signatures that state the key's expiration would lift it.
 //! - The primary key may sign if at least one self-signature in force states
 //!   key flags, and every one that does grants signing (§5.2.3.29). A
-//!   self-signature that states none grants nothing. Its signatures are
+//!   self-signature that states none grants nothing. In a version 6
+//!   certificate, a direct-key signature must be among those that state
+//!   them: a certification's subpackets apply to its user ID, and a
+//!   direct-key signature's to the key (§5.2.3.10), so a user ID there
+//!   restricts the key and grants it nothing. A version 4 key's flags are by
+//!   convention stated by its user IDs (§5.2.3.10). Its signatures are
 //!   accepted from its creation until the earliest of the key expirations
 //!   (§5.2.3.13) and the expirations that the self-signatures in force
 //!   state. Every user ID in force restricts the key, not the primary one
@@ -811,7 +816,7 @@ impl<'a> Authority<'a> {
         let governing = Governing::of(certificate, &statements, policy, now);
         let anchor = anchor(certificate, &governing, policy);
         let primary = anchor.and_then(|lapse| {
-            primary_may_sign(&governing)?;
+            primary_may_sign(certificate.primary().version(), &governing)?;
             Ok(Window {
                 created: certificate.primary().creation_time(),
                 expires: lapse,
@@ -1250,16 +1255,21 @@ fn anchor(
     })))
 }
 
-/// Whether the self-signatures in force grant the primary key the right to
-/// sign: one states key flags, and every one that states key flags grants
-/// signing.
-fn primary_may_sign(governing: &Governing<'_>) -> Result<(), Reason> {
-    let mut stated = governing
-        .in_force
-        .iter()
-        .filter_map(|governing| governing.signature.key_flags())
-        .peekable();
-    if stated.peek().is_some() && stated.all(|flags| flags.may_sign()) {
+/// Whether the self-signatures in force grant the primary key, of `version`,
+/// the right to sign: one states key flags, in version 6 a direct-key
+/// signature, and every one that states key flags grants signing.
+fn primary_may_sign(version: Version, governing: &Governing<'_>) -> Result<(), Reason> {
+    let mut granted = false;
+    for governing in &governing.in_force {
+        let Some(flags) = governing.signature.key_flags() else {
+            continue;
+        };
+        if !flags.may_sign() {
+            return Err(Reason::PrimaryMayNotSign);
+        }
+        granted |= version == Version::V4 || governing.user_id.is_none();
+    }
+    if granted {
         Ok(())
     } else {
         Err(Reason::PrimaryMayNotSign)

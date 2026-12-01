@@ -1896,6 +1896,48 @@ fn a_version_6_certificate_needs_a_direct_key_signature() {
         verdict(&with, &[&document]),
         Ok(primary.public().fingerprint())
     );
+    // The direct-key signature must grant signing itself: a user ID's
+    // certification does not in its place, and still restricts.
+    let certified = |flags: Option<u8>| certification(&primary, CREATED, flags, None);
+    let stating = |flags: Option<u8>| {
+        let mut signing = primary.sign(SignatureType::DIRECT_KEY, CREATED);
+        if let Some(flags) = flags {
+            signing = signing.key_flags(flags);
+        }
+        signing.over_key(&primary)
+    };
+    let signs = Some(CERTIFY | SIGN);
+    for (direct, user_id, may_sign) in [
+        (signs, signs, true),
+        (signs, None, true),
+        (None, signs, false),
+        (None, None, false),
+        (signs, Some(CERTIFY), false),
+        (Some(CERTIFY), signs, false),
+    ] {
+        let certificate = forge::certificate(&[
+            &primary.primary(),
+            &stating(direct),
+            &forge::user_id(USER_ID),
+            &certified(user_id),
+        ]);
+        let expected = if may_sign {
+            Ok(window(CREATED, None))
+        } else {
+            Err(Reason::PrimaryMayNotSign)
+        };
+        assert_eq!(
+            standings(&certificate, NOW)[0],
+            expected,
+            "{direct:?} {user_id:?}"
+        );
+        // What the certificate grants its subkeys does not rest on it.
+        assert_eq!(
+            Authority::new(&certificate, &Policy::new(), NOW).lapse(),
+            Ok(None)
+        );
+    }
+
     // A version 4 certificate needs none.
     let v4 = ed25519(1);
     let certificate = forge::certificate(&[

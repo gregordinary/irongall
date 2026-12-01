@@ -139,7 +139,9 @@
 //!   expiration and flags from its direct-key signature or its primary user
 //!   ID alone. GnuPG and Sequoia re-sign every user ID in force when they
 //!   change a key's expiration, so the user IDs agree, and where they do
-//!   not, the narrowest holds.
+//!   not, the narrowest holds. In a version 6 certificate a user ID only
+//!   restricts: the right to sign is its direct-key signature's to grant, as
+//!   §5.2.3.10 applies that signature's subpackets to the key.
 //! - **Signatures out of place** in a certificate count over the part they
 //!   are made over. RFC 9580 §10.1 places a certification after the user ID
 //!   it certifies, and a subkey's binding or revocation after the subkey, but

@@ -55,8 +55,8 @@
 //! a reader to accept but does not require. Where it reads or judges
 //! differently from the RFC's text or from GnuPG, it does so on purpose:
 //!
-//! - **Ed25519** signatures are held to libsodium's rules: S below the
-//!   group order, the key and R encoded canonically and neither of small
+//! - **Ed25519** signatures are held to the rules of libsodium 1.0.22: S below
+//!   the group order, the key and R encoded canonically and neither of small
 //!   order, and the cofactorless equation. RFC 8032 accepts points of small
 //!   order, and under a key of small order a fixed signature verifies over
 //!   any document.

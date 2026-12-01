@@ -284,14 +284,14 @@ impl Signature {
     /// except that neither what irongall reads a signature only to act on
     /// what it grants, nor how a part no signature covers is written, refuses
     /// it: a hashed subpacket marked critical whose meaning irongall does not
-    /// implement, a subpacket of a type irongall decodes that is malformed,
-    /// and an embedded signature that does not read, each of which is
-    /// overlooked; an unhashed area whose subpackets do not read, which is
-    /// taken for an empty one; octets after the material, which are passed
-    /// over; and an integer of the material whose length is not written as
-    /// RFC 9580 §3.2 requires, whose value is read regardless. What verifying
-    /// the signature needs must read: its structure, its hashed area's
-    /// subpackets, its creation time, and the values of its material.
+    /// implement, a subpacket that is not of its type's form, and an embedded
+    /// signature that does not read, each of which is overlooked; an unhashed
+    /// area whose subpackets do not read, which is taken for an empty one;
+    /// octets after the material, which are passed over; and an integer of the
+    /// material whose length is not written as RFC 9580 §3.2 requires, whose
+    /// value is read regardless. What verifying the signature needs must read:
+    /// its structure, its hashed area's subpackets, its creation time, and the
+    /// values of its material.
     ///
     /// Such a signature is one irongall cannot honor, and nothing may act on
     /// what it grants. It exists so that judging a certificate can weigh it
@@ -635,7 +635,7 @@ impl Signature {
 /// What reading a signature does with what irongall reads only to act on
 /// what the signature grants, where irongall cannot honor it: a hashed
 /// subpacket marked critical whose meaning irongall does not implement (RFC
-/// 9580 §5.2.3.7), a malformed subpacket of a type it decodes, an embedded
+/// 9580 §5.2.3.7), a subpacket that is not of its type's form, an embedded
 /// signature that does not read, or an unhashed area that does not; and with
 /// a part no signature covers that is not written as RFC 9580 requires:
 /// octets after the material, or an integer of the material whose length is

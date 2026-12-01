@@ -18,7 +18,8 @@
 //!
 //! The equation is the cofactorless `[S]B = R + [k]A`, with k reduced modulo
 //! L, which §5.1.7 allows in place of the cofactored one. libsodium applies
-//! the same rules. So does ed25519-dalek's `verify_strict`, which the tests
+//! the same rules, up to its release 1.0.22. So does ed25519-dalek's
+//! `verify_strict`, which the tests
 //! compare against, except that it accepts a key encoded with a y-coordinate
 //! of p or more. Honestly made signatures verify under every variant; the
 //! rules decide only which deliberately malformed ones are refused.

@@ -142,6 +142,11 @@ const CASES: &[Case] = &[
     ),
     case("armor headers of no value", Kind::Document, armor_headers),
     case(
+        "a cleartext message's blank lines",
+        Kind::Document,
+        cleartext_blank_lines,
+    ),
+    case(
         "a cleartext message's lines of one character",
         Kind::Document,
         cleartext_lines,
@@ -565,13 +570,22 @@ fn armor_headers(count: usize) -> (usize, Measured) {
     (input.len(), measured)
 }
 
-/// A cleartext message's text is held with its line endings made CR LF, so
-/// a text of the shortest lines is held in half as much again as it takes.
+/// A cleartext message's text is held with its line endings made CR LF, so a
+/// text of blank lines, the shortest there are, is held in twice what it takes.
+fn cleartext_blank_lines(count: usize) -> (usize, Measured) {
+    read_cleartext(b"", count)
+}
+
+/// And a text of lines of one character, in half as much again.
 fn cleartext_lines(count: usize) -> (usize, Measured) {
+    read_cleartext(b"a", count)
+}
+
+fn read_cleartext(line: &[u8], count: usize) -> (usize, Measured) {
     // The smallest text signature's packet, in base64.
     let data = "whAEAWQIAAYFAmAAAAAAAKvN";
     let mut input = b"-----BEGIN PGP SIGNED MESSAGE-----\n\n".to_vec();
-    input.extend_from_slice(&b"a\n".repeat(count));
+    input.extend_from_slice(&[line, b"\n"].concat().repeat(count));
     input.extend_from_slice(
         format!("-----BEGIN PGP SIGNATURE-----\n\n{data}\n-----END PGP SIGNATURE-----\n")
             .as_bytes(),
@@ -579,7 +593,7 @@ fn cleartext_lines(count: usize) -> (usize, Measured) {
     let (cleartext, measured) = ALLOCATOR.measure(|| document::cleartext(&input));
     let cleartext = cleartext.unwrap();
     assert_eq!(cleartext.signatures().len(), 1);
-    assert_eq!(cleartext.text().len(), count * 3 - 2);
+    assert_eq!(cleartext.text().len(), count * (line.len() + 2) - 2);
     (input.len(), measured)
 }
 

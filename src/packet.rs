@@ -489,8 +489,8 @@ impl PacketError {
         self.kind
     }
 
-    /// The type of the packet the failure is in, unless the failure is in the
-    /// first octet of its header, which carries the type.
+    /// The type of the packet the failure is in, or `None` if what is there
+    /// does not begin a packet ([`PacketErrorKind::InvalidHeader`]).
     pub fn tag(&self) -> Option<Tag> {
         self.tag
     }

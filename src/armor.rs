@@ -14,8 +14,8 @@
 //! ```
 //!
 //! [`decode`] reads one block and [`decode_all`] reads one or more, such as a
-//! keyring of concatenated certificates. Both read each line once, so their
-//! cost is linear in the input.
+//! keyring of concatenated certificates. Both read each line a few times at
+//! most, so their cost is linear in the input.
 //!
 //! # What is accepted
 //!

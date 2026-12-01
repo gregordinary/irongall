@@ -180,11 +180,11 @@ impl FieldElement {
     /// limb's bits above 51 move into the next, and the top limb's into the
     /// bottom one, times 19, since 2^255 = 19 (mod p).
     ///
-    /// The carries are below 2^13, so the bottom limb ends below 2^51 + 2^17
-    /// and every other below 2^51.
+    /// The carries are at most 2^12, and 19 times that is below 2^17, so the
+    /// bottom limb ends below 2^51 + 2^17 and every other below 2^51.
     #[expect(
         clippy::arithmetic_side_effects,
-        reason = "limbs below 2^63 and carries below 2^13: every sum is below 2^64"
+        reason = "limbs below 2^63 and carries of at most 2^12: every sum is below 2^64"
     )]
     fn carry(limbs: [u64; 5]) -> FieldElement {
         let [l0, l1, l2, l3, l4] = limbs;
@@ -267,7 +267,7 @@ impl Mul for FieldElement {
     ///
     /// With limbs below 2^52, a limb times 19 is below 2^57, each product
     /// below 2^109, and the widest column, the lowest, is below 77 times
-    /// 2^104, which is 2^111. The carries out of the columns, at most
+    /// 2^104, which is below 2^111. The carries out of the columns, at most
     /// 2^111 / 2^51, keep the top column below 2^107, so its carry back to
     /// the bottom, times 19, is below 2^61.
     #[expect(

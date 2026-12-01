@@ -13,7 +13,7 @@ irongall = { path = ".." }
 # The reference implementation the `differential` target compares against,
 # and what its comparison reads rPGP's keys with.
 ed25519-dalek = { version = "2.2", default-features = false }
-pgp = { version = "0.21", default-features = false }
+pgp = { version = "0.21.1", default-features = false }
 rsa = { version = "0.9", default-features = false }
 
 # A workspace of its own, so the fuzzing harness never joins the library's

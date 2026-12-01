@@ -116,14 +116,6 @@ fn certificates() {
     }
 }
 
-/// Whether rPGP's text signer hashes `document` other than as RFC 9580
-/// §5.2.1.2 says: it ends the text with CR LF where the document ends in a
-/// lone CR. rPGP's verifier then refuses what its signer made, as irongall
-/// does.
-fn final_cr_becomes_line_ending(document: &str) -> bool {
-    document.ends_with('\r')
-}
-
 #[test]
 fn detached_signatures() {
     let policy = Policy::new();
@@ -166,18 +158,7 @@ fn detached_signatures() {
                         let over = Over::Document(document.as_bytes());
                         let verdict = compare::verify(signature, signer, over).unwrap();
                         tally.add(verdict);
-                        let expected = if text && final_cr_becomes_line_ending(document) {
-                            // Made over the document as if it ended in a
-                            // line ending.
-                            let with_lf = format!("{document}\n");
-                            let over = Over::Document(with_lf.as_bytes());
-                            let verdict = compare::verify(signature, signer, over).unwrap();
-                            assert_eq!(verdict, Some(Verdict::Verified), "{case}");
-                            Verdict::Refused
-                        } else {
-                            Verdict::Verified
-                        };
-                        assert_eq!(verdict, Some(expected), "{case}");
+                        assert_eq!(verdict, Some(Verdict::Verified), "{case}");
 
                         // Through the keyring, under the default policy.
                         let detached = document::detached(&data).unwrap();
@@ -186,9 +167,7 @@ fn detached_signatures() {
                             .verify(&policy, now, detached.signatures(), document.as_bytes())
                             .map(|verified| verified.key().fingerprint())
                             .map_err(|refusal| refusal.reason());
-                        let expected = if expected != Verdict::Verified {
-                            Err(Reason::Unverified)
-                        } else if hash == HashAlgorithm::Sha1 {
+                        let expected = if hash == HashAlgorithm::Sha1 {
                             Err(Reason::WeakHash)
                         } else {
                             Ok(signer.irongall.fingerprint())

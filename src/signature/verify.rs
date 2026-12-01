@@ -1339,8 +1339,7 @@ impl Encoding {
 /// no LF directly follows:
 ///
 /// - A line ends at an LF, with or without a CR before it, and any other CR
-///   is part of the text. OpenPGP.js hashes a text so, and so does rPGP,
-///   apart from its signer making a CR that ends the text a line ending.
+///   is part of the text. OpenPGP.js and rPGP hash a text so.
 /// - As above, but the CRs before a line's CR LF, and those that end the
 ///   text, are dropped. GnuPG and RNP hash a text so. GnuPG drops a NUL among
 ///   them too, which is no line ending, and is not followed.

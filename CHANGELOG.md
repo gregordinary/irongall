@@ -49,6 +49,12 @@ public API changes, since a verifier's verdicts are part of its contract.
   `Reason::UnhonoredSelfSignature` or `Reason::UnhonoredBinding`, and a
   revocation revokes. Earlier releases weighed it as any other unless the
   subpacket was marked critical.
+- A policy that refuses a hash other than SHA-1 refuses it in the
+  self-signatures and certification revocations made before 1 February 2023
+  too, as `Reason::WeakSelfSignature`. The exception for those dates is for
+  SHA-1, which the default policy refuses elsewhere; earlier releases
+  applied it to every hash a caller refused with `Policy::with_hash`. The
+  default policy's verdicts are unchanged.
 
 ## [0.2.0] - 2026-11-13
 

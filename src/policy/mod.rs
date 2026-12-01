@@ -144,10 +144,11 @@
 //! governing. RFC 9580 forbids making a signature over either hash (§9.5),
 //! and making a version 3 signature (§5.2).
 //!
-//! A self-signature over the primary key made before 1 February 2023, and a
-//! certification revocation made before then, are the exception: each
-//! grants, or withdraws, over any hash on which its key's signatures
-//! verify, SHA-1 among them for an RSA key, as in GnuPG, since many keys in
+//! A self-signature over the primary key made before 1 February 2023 over
+//! SHA-1, and a certification revocation made before then over it, are the
+//! exception: each grants, or withdraws, though the policy refuses SHA-1
+//! elsewhere, where its key's signatures verify over it, as an RSA key's do
+//! and an Ed25519 key's do not. GnuPG accepts them too, and many keys in
 //! use, archive signing keys among them, were self-signed over SHA-1 alone
 //! before then. RFC 9580 §9.5 forbids validating a recent signature that
 //! depends on SHA-1, and discourages validating an old one. The date is the
@@ -156,6 +157,8 @@
 //! revocations to its hashes too, as §9.5 recommends
 //! ([`Policy::with_old_self_signature_hashes`]): a certificate self-signed
 //! over SHA-1 alone then grants nothing, unless the policy accepts SHA-1.
+//! Any other hash a policy refuses, it refuses whenever the signature was
+//! made.
 //!
 //! The risk the exception leaves is a chosen-prefix collision, by which a
 //! key holder who certified another party's key over SHA-1 also certified,
@@ -225,9 +228,8 @@ use statements::{Statement, Statements};
 ///   and SHA3-512. SHA-1, MD5, and RIPEMD-160 are refused: collisions
 ///   against all three are within reach, and a signature binds its signer
 ///   only to its digest.
-/// - A self-signature over a primary key made before 1 February 2023, or a
-///   certification revocation made before then, over any hash on which its
-///   key's signatures verify, SHA-1 among them
+/// - A self-signature over a primary key made over SHA-1 before 1 February
+///   2023, or a certification revocation made over it before then
 ///   ([`accepts_old_self_signature_hashes`](Policy::accepts_old_self_signature_hashes)).
 /// - Every key irongall verifies with ([`Policy::accepts_key`]): RSA keys of
 ///   2048 bits or more, the narrowest RFC 9580 §12.4 permits verifying with,
@@ -293,6 +295,11 @@ impl Policy {
     /// Accepting an algorithm irongall does not implement changes nothing: a
     /// signature over it never verifies. Nor does accepting SHA-1 or SHA2-224
     /// for an Ed25519 signature, which needs a longer hash.
+    ///
+    /// Refusing SHA-1, as [`Policy::new`] does, leaves it accepted in the
+    /// self-signatures made before 1 February 2023:
+    /// [`with_old_self_signature_hashes`](Self::with_old_self_signature_hashes)
+    /// refuses it there too.
     #[must_use]
     pub fn with_hash(mut self, algorithm: HashAlgorithm, accepted: bool) -> Policy {
         self.hashes = self.hashes.with(algorithm, accepted);
@@ -398,9 +405,9 @@ impl Policy {
 
     /// Whether a self-signature over the primary key made before 1 February
     /// 2023, or a certification revocation made before then, grants or
-    /// withdraws over any hash on which its key's signatures verify, as well
-    /// as over those the policy accepts. A self-signature made since must
-    /// rest on a hash the policy accepts either way.
+    /// withdraws over SHA-1, as well as over the hashes the policy accepts. A
+    /// self-signature made since must rest on a hash the policy accepts
+    /// either way.
     ///
     /// Many keys in use, archive signing keys among them, were self-signed
     /// over SHA-1 alone before then, and GnuPG accepts them. RFC 9580 §9.5
@@ -459,17 +466,16 @@ impl Policy {
 
     /// Whether a self-signature over the primary key may grant what it
     /// states, or a certification revocation withdraw one, as far as its
-    /// hash goes: one made before [`SELF_SIGNATURE_HASHES_FROM`] whatever
-    /// hash it rests on, if no shorter than its public-key algorithm allows,
-    /// unless the policy holds old self-signatures to its hashes, and one
-    /// made since only if the policy accepts its hash too.
+    /// hash goes: if the policy accepts its hash, or, unless the policy holds
+    /// old self-signatures to its hashes, if it rests on SHA-1 and was made
+    /// before [`SELF_SIGNATURE_HASHES_FROM`]; and either way only if its hash
+    /// is no shorter than its public-key algorithm allows.
     fn accepts_self_signature_hash(&self, signature: &Signature) -> bool {
-        if self.old_self_signature_hashes && signature.creation_time() < SELF_SIGNATURE_HASHES_FROM
-        {
-            !signature.hash_too_short()
-        } else {
-            self.accepts_hash_of(signature)
-        }
+        let old = self.old_self_signature_hashes
+            && signature.hash_algorithm() == HashAlgorithm::SHA1
+            && signature.creation_time() < SELF_SIGNATURE_HASHES_FROM
+            && !signature.hash_too_short();
+        old || self.accepts_hash_of(signature)
     }
 }
 
@@ -522,8 +528,8 @@ impl fmt::Debug for Hashes {
 
 /// 1 February 2023, in seconds since the Unix epoch: a self-signature over
 /// the primary key made from then on must rest on a hash the policy accepts,
-/// and one made earlier may rest on any, unless the policy holds it to its
-/// hashes too (see the [module documentation](self)).
+/// and one made earlier may rest on SHA-1 as well, unless the policy holds it
+/// to its hashes too (see the [module documentation](self)).
 const SELF_SIGNATURE_HASHES_FROM: u32 = 1_675_209_600;
 
 /// When a key's signatures are accepted: those made from when its authority
@@ -612,9 +618,10 @@ pub enum Reason {
     /// A self-signature that governs the certificate's primary key, or a
     /// certification revocation that withdraws one, rests on a hash on which
     /// a self-signature may not grant: one shorter than its public-key
-    /// algorithm allows, or one the policy does not accept, if it was made on
-    /// or after 1 February 2023 or the policy holds older ones to its hashes
-    /// too (see the [module documentation](self)).
+    /// algorithm allows, or one the policy does not accept, unless it is
+    /// SHA-1, the signature was made before 1 February 2023, and the policy
+    /// does not hold older ones to its hashes too (see the [module
+    /// documentation](self)).
     WeakSelfSignature,
     /// The certificate is of version 6 and has no direct-key signature in
     /// force (RFC 9580 §5.2.3.10).

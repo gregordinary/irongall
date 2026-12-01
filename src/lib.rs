@@ -164,7 +164,9 @@
 //!   self-signature made since must rest on a hash the policy accepts, or
 //!   it refuses its certificate, as a governing subkey binding over such a
 //!   hash refuses its subkey. A certification revocation is held to the same
-//!   date, since withdrawing a self-signature can lift a restriction. What
+//!   date, since withdrawing a self-signature can lift a restriction. The
+//!   exception is SHA-1's alone: another hash a policy refuses, it refuses
+//!   whenever the signature was made. What
 //!   the exception risks, a chosen-prefix collision, the [`policy`] module
 //!   sets out. A policy may refuse the exception, as §9.5 recommends
 //!   ([`Policy::with_old_self_signature_hashes`](policy::Policy::with_old_self_signature_hashes)).

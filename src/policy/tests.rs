@@ -789,10 +789,14 @@ fn a_signature_over_a_hash_the_policy_refuses_is_refused() {
     let accepting = Policy::new().with_hash(HashAlgorithm::SHA1, true);
     assert!(judge(&certificate, &[&sha1], &accepting, NOW).is_ok());
     // And a policy may refuse what the default accepts.
-    let sha256 = signed(&rsa, SIGNED);
-    let refusing = Policy::new().with_hash(HashAlgorithm::SHA256, false);
+    let sha384 = rsa
+        .sign(SignatureType::TEXT, SIGNED)
+        .hash(HashAlgorithm::SHA384)
+        .over_document(DOCUMENT);
+    assert!(verdict(&certificate, &[&sha384]).is_ok());
+    let refusing = Policy::new().with_hash(HashAlgorithm::SHA384, false);
     assert_eq!(
-        judge(&certificate, &[&sha256], &refusing, NOW),
+        judge(&certificate, &[&sha384], &refusing, NOW),
         Err(Reason::WeakHash)
     );
 }
@@ -3419,7 +3423,7 @@ fn a_postdated_signature_is_refused() {
 }
 
 /// A self-signature over the primary key made before 1 February 2023 grants
-/// over a hash the policy refuses as over any other: here, a newer SHA-1
+/// over SHA-1 as over any other hash: here, a newer SHA-1
 /// certification lifts an older one's expiration. A user ID certified over
 /// such a hash is the primary user ID only if no other user ID that is
 /// marked primary as often is certified over a hash the policy accepts.
@@ -3605,30 +3609,57 @@ fn a_recent_self_signature_over_a_weak_hash_refuses_its_certificate() {
         Err(Reason::CertificateRevoked)
     );
 
-    // The date holds for any hash a policy refuses, in either version.
+    // The exception is SHA-1's alone: another hash a policy refuses, it
+    // refuses whenever the signature was made, in either version, as a
+    // self-signature's and as a certification revocation's.
     for version in [Version::V4, Version::V6] {
-        let primary = Key::ed25519(1, version, CREATED);
-        let refusing = Policy::new().with_hash(HashAlgorithm::SHA256, false);
-        let lapse = |created: u32, policy: &Policy| {
-            let direct = primary
-                .sign(SignatureType::DIRECT_KEY, created)
-                .key_flags(CERTIFY | SIGN)
-                .over_key(&primary);
-            let certificate = forge::certificate(&[&primary.primary(), &direct]);
-            Authority::new(&certificate, policy, NOW).lapse()
-        };
-        assert_eq!(lapse(FEBRUARY_2023 - 1, &refusing), Ok(None), "{version:?}");
-        assert_eq!(
-            lapse(FEBRUARY_2023, &refusing),
-            Err(Reason::WeakSelfSignature),
-            "{version:?}"
-        );
-        let strict = refusing.clone().with_old_self_signature_hashes(false);
-        assert_eq!(
-            lapse(FEBRUARY_2023 - 1, &strict),
-            Err(Reason::WeakSelfSignature),
-            "{version:?}"
-        );
+        for hash in [
+            HashAlgorithm::SHA256,
+            HashAlgorithm::SHA512,
+            HashAlgorithm::SHA3_256,
+        ] {
+            let primary = Key::ed25519(1, version, CREATED);
+            let refusing = Policy::new().with_hash(hash, false);
+            let lapse = |created: u32, withdrawn: bool, policy: &Policy| {
+                let other = HashAlgorithm::SHA384;
+                let direct = primary
+                    .sign(SignatureType::DIRECT_KEY, created)
+                    .hash(if withdrawn { other } else { hash })
+                    .key_flags(CERTIFY | SIGN)
+                    .over_key(&primary);
+                let withdrawal = primary
+                    .sign(SignatureType::CERTIFICATION_REVOCATION, created)
+                    .hash(hash)
+                    .over_key(&primary);
+                let mut parts = vec![primary.primary(), direct];
+                if withdrawn {
+                    parts.push(withdrawal);
+                }
+                let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+                let certificate = forge::certificate(&parts);
+                Authority::new(&certificate, policy, NOW).lapse()
+            };
+            let missing = Err(match version {
+                Version::V4 => Reason::MissingSelfSignature,
+                Version::V6 => Reason::MissingDirectKeySignature,
+            });
+            for created in [FEBRUARY_2023 - 1, FEBRUARY_2023] {
+                assert_eq!(lapse(created, false, &Policy::new()), Ok(None));
+                assert_eq!(lapse(created, true, &Policy::new()), missing);
+                for policy in [
+                    refusing.clone(),
+                    refusing.clone().with_old_self_signature_hashes(false),
+                ] {
+                    for withdrawn in [false, true] {
+                        assert_eq!(
+                            lapse(created, withdrawn, &policy),
+                            Err(Reason::WeakSelfSignature),
+                            "{version:?} {hash} {created} {withdrawn}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 

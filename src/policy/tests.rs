@@ -1329,6 +1329,219 @@ fn an_expiring_self_signature_bounds_the_authority_it_grants() {
     );
 }
 
+/// The newest valid self-signature governs (RFC 9580 §5.2.3.10): once one
+/// has expired, the newest of the older ones that have not governs again,
+/// restricting and granting as it did, over a user ID and over the primary
+/// key alone.
+#[test]
+fn an_older_self_signature_governs_once_a_newer_one_has_expired() {
+    for version in [Version::V4, Version::V6] {
+        let primary = Key::ed25519(1, version, CREATED);
+        let second = "archive <second@example.invalid>";
+        // What states flags, and its own expiration, over either object.
+        let stating = |over_key: bool, created: u32, flags: u8, expires: Option<u32>| {
+            let mut signing = primary
+                .sign(
+                    if over_key {
+                        SignatureType::DIRECT_KEY
+                    } else {
+                        SignatureType::POSITIVE_CERTIFICATION
+                    },
+                    created,
+                )
+                .key_flags(flags);
+            if let Some(expires) = expires {
+                signing = signing.expiration(expires);
+            }
+            if over_key {
+                signing.over_key(&primary)
+            } else {
+                signing.over_user_id(&primary, USER_ID)
+            }
+        };
+        let withdrawal = |over_key: bool, created: u32| {
+            let signing = primary.sign(SignatureType::CERTIFICATION_REVOCATION, created);
+            if over_key {
+                signing.over_key(&primary)
+            } else {
+                signing.over_user_id(&primary, USER_ID)
+            }
+        };
+        let signs = CERTIFY | SIGN;
+        for over_key in [false, true] {
+            // `parts` over the object, beside a self-signature that grants
+            // signing over the other, or alone.
+            let judged = |parts: &[&[u8]], beside: bool, now: u64| {
+                let over_object = parts.concat();
+                let direct = primary
+                    .sign(SignatureType::DIRECT_KEY, CREATED)
+                    .key_flags(signs)
+                    .over_key(&primary);
+                let other = [
+                    forge::user_id(second),
+                    certification_of(&primary, second, CREATED, Some(signs), None),
+                ]
+                .concat();
+                let named = forge::user_id(USER_ID);
+                let key = primary.primary();
+                let mut all: Vec<&[u8]> = vec![&key];
+                match (over_key, beside || version == Version::V6) {
+                    (true, beside) => {
+                        all.push(&over_object);
+                        if beside {
+                            all.push(&other);
+                        }
+                    }
+                    (false, beside) => {
+                        if beside {
+                            all.push(&direct);
+                        }
+                        all.extend([&named[..], &over_object]);
+                    }
+                }
+                standings(&forge::certificate(&all), now)[0]
+            };
+            let older = |flags: u8| stating(over_key, CREATED, flags, None);
+            let newer = |flags: u8| stating(over_key, CREATED + DAY, flags, Some(DAY));
+            let end = u64::from(CREATED + 2 * DAY);
+            let lasting = Ok(window(CREATED, None));
+            let until = Ok(window(CREATED, Some(end)));
+            let denied = Err(Reason::PrimaryMayNotSign);
+
+            for beside in [false, true] {
+                // The newer governs until it expires, and the older after.
+                let denying_newer = [&older(signs)[..], &newer(CERTIFY)];
+                assert_eq!(judged(&denying_newer, beside, end - 1), denied);
+                assert_eq!(judged(&denying_newer, beside, end), lasting);
+                let denying_older = [&older(CERTIFY)[..], &newer(signs)];
+                assert_eq!(judged(&denying_older, beside, end - 1), until);
+                assert_eq!(judged(&denying_older, beside, end), denied);
+                assert_eq!(judged(&denying_older, beside, NOW), denied);
+                // Whichever order they are in.
+                let reordered = [&newer(signs)[..], &older(CERTIFY)];
+                assert_eq!(judged(&reordered, beside, NOW), denied);
+                // Of several older ones, the newest that has not expired.
+                let middle = stating(over_key, CREATED + 1, CERTIFY, None);
+                let three = [&older(signs)[..], &middle, &newer(signs)];
+                assert_eq!(judged(&three, beside, end - 1), until);
+                assert_eq!(judged(&three, beside, NOW), denied);
+                let expired = stating(over_key, CREATED + 1, CERTIFY, Some(1));
+                let three = [&older(signs)[..], &expired, &newer(signs)];
+                assert_eq!(judged(&three, beside, NOW), lasting);
+                // A tie of which one has expired: the other governs alone.
+                let tied = stating(over_key, CREATED, signs, Some(DAY));
+                assert_eq!(judged(&[&older(CERTIFY), &tied], beside, NOW), denied);
+                assert_eq!(judged(&[&older(signs), &tied], beside, NOW), lasting);
+            }
+
+            // None is left once every one has expired or been withdrawn: the
+            // object says nothing, and what is beside it grants.
+            let missing = match (version, over_key) {
+                (Version::V4, _) => Err(Reason::MissingSelfSignature),
+                (Version::V6, true) => Err(Reason::MissingDirectKeySignature),
+                // The direct-key signature beside the user ID.
+                (Version::V6, false) => lasting,
+            };
+            let beside = match (version, over_key) {
+                (Version::V6, true) => missing,
+                _ => lasting,
+            };
+            // Withdrawn after the older was made, whether before the newer
+            // was or after.
+            for created in [CREATED, CREATED + DAY - 1, CREATED + DAY, CREATED + 3 * DAY] {
+                let withdrawn = withdrawal(over_key, created);
+                for flags in [CERTIFY, signs] {
+                    let parts = [&older(flags)[..], &newer(signs), &withdrawn];
+                    assert_eq!(judged(&parts, false, NOW), missing);
+                    assert_eq!(judged(&parts, true, NOW), beside);
+                }
+            }
+            // Withdrawn before it was made, the older governs.
+            let withdrawn = withdrawal(over_key, CREATED);
+            let middle = stating(over_key, CREATED + 1, CERTIFY, None);
+            let parts = [&older(signs)[..], &middle, &newer(signs), &withdrawn];
+            assert_eq!(judged(&parts, true, NOW), denied);
+        }
+    }
+}
+
+/// A self-signature that irongall does not honor, or over a hash it refuses,
+/// does not expire: the expiration it states is not one irongall goes by,
+/// and what it leaves unread may restrict the key. It refuses the
+/// certificate while it is the newest, and once every newer one has expired.
+#[test]
+fn a_self_signature_that_refuses_does_not_expire() {
+    /// 2023-02-01, from when a self-signature may not grant over SHA-1.
+    const FEBRUARY_2023: u32 = 1_675_209_600;
+    let primary = Key::rsa(Version::V4, CREATED);
+    let second = "archive <second@example.invalid>";
+    let made = FEBRUARY_2023 + DAY;
+    let expiring = || {
+        primary
+            .sign(SignatureType::POSITIVE_CERTIFICATION, made)
+            .key_flags(CERTIFY | SIGN)
+            .expiration(DAY)
+    };
+    let over = |signing: forge::Signing<'_>| signing.over_user_id(&primary, USER_ID);
+    let plain = over(expiring());
+    let malformed = over(expiring().hashed(SubpacketType::PRIMARY_USER_ID, &[2]));
+    let critical = over(expiring().critical_notation());
+    let local = over(expiring().hashed(SubpacketType::EXPORTABLE_CERTIFICATION, &[0]));
+    let prefixed = forge::with_prefix_inverted(&plain);
+    let appended = forge::with_appended(&plain, &[0]);
+    let damaged = forge::with_unhashed(&plain, |_| vec![0x05]);
+    let weak = over(expiring().hash(HashAlgorithm::SHA1));
+    let unhonored = Reason::UnhonoredSelfSignature;
+
+    let judged = |parts: &[&[u8]], now: u64| {
+        let over_user_id = parts.concat();
+        let certificate = forge::certificate(&[
+            &primary.primary(),
+            &forge::user_id(USER_ID),
+            &over_user_id,
+            &forge::user_id(second),
+            &certification_of(&primary, second, CREATED, Some(CERTIFY | SIGN), None),
+        ]);
+        Authority::new(&certificate, &Policy::new(), now).lapse()
+    };
+    let end = u64::from(made + DAY);
+    let older = certification(&primary, CREATED, Some(CERTIFY), None);
+    for (signature, reason) in [
+        (&malformed, unhonored),
+        (&critical, unhonored),
+        (&local, unhonored),
+        (&prefixed, unhonored),
+        (&appended, unhonored),
+        (&damaged, unhonored),
+        (&weak, Reason::WeakSelfSignature),
+    ] {
+        for first in [&[][..], &older] {
+            for now in [end - 1, end, NOW] {
+                assert_eq!(judged(&[first, signature], now), Err(reason));
+            }
+            // Superseded, it says nothing, until what supersedes it expires.
+            let newer = certification(&primary, made + 1, Some(CERTIFY), None);
+            assert_eq!(judged(&[first, signature, &newer], NOW), Ok(None));
+            let newer = primary
+                .sign(SignatureType::POSITIVE_CERTIFICATION, made + 1)
+                .key_flags(CERTIFY)
+                .expiration(DAY)
+                .over_user_id(&primary, USER_ID);
+            let lapse = Ok(Some(end + 1));
+            assert_eq!(judged(&[first, signature, &newer], end), lapse);
+            assert_eq!(judged(&[first, signature, &newer], end + 1), Err(reason));
+            // Withdrawn, it says nothing.
+            let withdrawn = primary
+                .sign(SignatureType::CERTIFICATION_REVOCATION, made)
+                .over_user_id(&primary, USER_ID);
+            assert_eq!(judged(&[first, signature, &withdrawn], NOW), Ok(None));
+        }
+    }
+    // The same signature irongall honors expires.
+    assert_eq!(judged(&[&plain], end - 1), Ok(Some(end)));
+    assert_eq!(judged(&[&plain], end), Ok(None));
+}
+
 /// The newest self-signature governs only once it is in effect: one dated
 /// after the time judged at, here silent about expiration, does not lift
 /// the expiration in force.

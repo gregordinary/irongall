@@ -57,23 +57,29 @@
 //!   whatever reason and from whatever time, or if the policy does not accept
 //!   its primary key.
 //! - Over each object the primary key signs, the primary key alone and each
-//!   user ID, the newest self-signature governs (RFC 9580 §5.2.3.10). A
-//!   self-signature counts only if it is dated no earlier than the primary
-//!   key, since one claiming to predate the key cannot have been made when
-//!   it says, and no later than the given time, since one dated later
-//!   describes a state not yet in effect. Several made in the same second
-//!   all govern: packet order is covered by no signature, so it decides
-//!   nothing, and what they state is combined as below.
-//! - A governing self-signature is in force until it expires (§5.2.3.18), or
-//!   until the primary key withdraws it with a certification revocation over
-//!   the same object, made no earlier than it (§5.2.1.13) and no later than
-//!   the given time: one dated later describes a state not yet in effect, as
-//!   such a self-signature does. One that is not in force neither grants nor
-//!   restricts: a user ID whose self-signature has expired or been withdrawn
-//!   is no longer bound to the key, and says nothing about it. A
-//!   certification revocation that has itself expired may have ceased to
-//!   withdraw what it did, so it refuses the certificate rather than
-//!   withdraw it or not.
+//!   user ID, the newest valid self-signature governs, and is in force (RFC
+//!   9580 §5.2.3.10). A self-signature counts only if it is dated no earlier
+//!   than the primary key, since one claiming to predate the key cannot have
+//!   been made when it says, and no later than the given time, since one
+//!   dated later describes a state not yet in effect. Several made in the
+//!   same second all govern: packet order is covered by no signature, so it
+//!   decides nothing, and what they state is combined as below.
+//! - A self-signature is valid until it expires (§5.2.3.18), or until the
+//!   primary key withdraws it with a certification revocation over the same
+//!   object, made no earlier than it (§5.2.1.13) and no later than the given
+//!   time: one dated later describes a state not yet in effect, as such a
+//!   self-signature does. One that is no longer valid neither grants nor
+//!   restricts, and the newest of the older ones that still are governs in
+//!   its place; a user ID with none is no longer bound to the key, and says
+//!   nothing about it. A certification revocation that has itself expired
+//!   may have ceased to withdraw what it did, so it refuses the certificate
+//!   rather than withdraw it or not.
+//! - A self-signature's expiration is its own to state only if irongall
+//!   honors it and it rests on a hash on which it may grant, as set out
+//!   below. One it does not honor, or over a hash it refuses, does not
+//!   expire: whatever it states, it refuses the certificate while no newer
+//!   valid self-signature over its object governs, since what irongall does
+//!   not read in it may restrict the key.
 //! - A certificate grants nothing unless a self-signature in force binds its
 //!   primary key: a direct-key signature, or, in a version 4 certificate, a
 //!   certification of a user ID. A version 6 certificate needs a direct-key
@@ -103,9 +109,11 @@
 //!   signatures are accepted from the creation of the later of the two keys
 //!   until the earliest of the primary key's lapse, the bindings' key
 //!   expirations, and the bindings' and the back-signatures' own
-//!   expirations. A back-signature that states an expiration must be in the
-//!   binding's hashed area, which the binding covers; see [the
-//!   back-signature's expiration](#a-back-signatures-expiration).
+//!   expirations. A binding that has expired closes the window, and no
+//!   older binding governs in its place. A back-signature that states an
+//!   expiration must be in the binding's hashed area, which the binding
+//!   covers; see [the back-signature's
+//!   expiration](#a-back-signatures-expiration).
 //!
 //! A signature counts as made by the given time if it is dated no later
 //! than the policy's [clock skew](Policy::clock_skew) after it. A key or
@@ -950,7 +958,7 @@ pub(crate) fn accept(
     if window.expires.is_some_and(|expires| now >= expires) {
         return Err(Reason::KeyExpired);
     }
-    if policy.fresh && signature_expires(signature).is_some_and(|expires| now >= expires) {
+    if policy.fresh && has_expired(signature, now) {
         return Err(Reason::SignatureExpired);
     }
     Ok(())
@@ -987,33 +995,30 @@ fn earliest(times: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
     times.into_iter().flatten().min()
 }
 
-/// The signatures that govern among `candidates`, statements the primary
-/// key made over one part of its certificate: of those dated within `made`,
-/// the newest, with every other made in the same second. Empty if none
-/// qualifies.
+/// The newest of `candidates`, statements the primary key made over one part
+/// of its certificate, with every other made in the same second, each made
+/// when `created` says.
 ///
 /// Packet order is covered by no signature, so it decides nothing: every
-/// signature tied as the newest governs, and the caller combines what they
+/// statement tied as the newest governs, and the caller combines what they
 /// state restrictively.
-fn govern<'s>(
-    candidates: impl Iterator<Item = Statement<'s>>,
-    made: &RangeInclusive<u64>,
-) -> Vec<Statement<'s>> {
-    let mut newest: Vec<Statement<'s>> = Vec::new();
-    for (signature, honored) in candidates {
-        let created = signature.creation_time();
-        if !made.contains(&u64::from(created)) {
-            continue;
-        }
-        let held = newest.first().map(|(held, _)| held.creation_time());
-        match held.map(|held| held.cmp(&created)) {
+fn newest<T>(candidates: impl Iterator<Item = T>, created: impl Fn(&T) -> u32) -> Vec<T> {
+    let mut newest: Vec<T> = Vec::new();
+    for candidate in candidates {
+        let held = newest.first().map(&created);
+        match held.map(|held| held.cmp(&created(&candidate))) {
             Some(Ordering::Greater) => continue,
             Some(Ordering::Less) => newest.clear(),
             Some(Ordering::Equal) | None => {}
         }
-        newest.push((signature, honored));
+        newest.push(candidate);
     }
     newest
+}
+
+/// Whether a signature had expired by `now`, as it states.
+fn has_expired(signature: &Signature, now: u64) -> bool {
+    signature_expires(signature).is_some_and(|expires| now >= expires)
 }
 
 /// The statements among `statements` whose type `signature_type` accepts.
@@ -1027,18 +1032,9 @@ fn of_type<'s>(
         .filter(move |(signature, _)| signature_type(signature.signature_type()))
 }
 
-/// The certification revocations among `statements`.
-fn certification_revocations<'s>(
-    statements: &[Statement<'s>],
-) -> impl Iterator<Item = Statement<'s>> {
-    of_type(statements, |signature_type| {
-        signature_type == SignatureType::CERTIFICATION_REVOCATION
-    })
-}
-
-/// How a certification revocation withdraws the self-signatures over its
-/// object, ordered from the least sound to the most.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// How a certification revocation withdraws a self-signature over its
+/// object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Withdrawal {
     /// It is one irongall does not honor, so what it withdraws, irongall
     /// cannot tell, or it has expired, so whether it still withdraws what it
@@ -1052,34 +1048,57 @@ enum Withdrawal {
     Sound,
 }
 
-/// How the primary key has, as of `now`, withdrawn what it stated over an
-/// object at `created`, with one of `revocations`, its certification
-/// revocations over the object: the soundest such withdrawal, or `None` if
-/// none withdraws it.
+/// The primary key's certification revocations over one object, as of a
+/// time: for each soundness, when the latest of them was made.
 ///
-/// A certification revocation counts if it is no older than what it
-/// revokes, since a later self-signature re-certifies what it revoked, and
-/// made by `now` and the clock skew: what one dated later withdraws is still
-/// in force, and may be a restriction.
-fn withdrawal<'s>(
-    created: u32,
-    revocations: impl Iterator<Item = Statement<'s>>,
-    policy: &Policy,
-    now: u64,
-) -> Option<Withdrawal> {
-    let counts = u64::from(created)..=policy.horizon(now);
-    revocations
-        .filter(|(revocation, _)| counts.contains(&u64::from(revocation.creation_time())))
-        .map(|(revocation, honored)| {
-            if !honored || signature_expires(revocation).is_some_and(|expires| now >= expires) {
-                Withdrawal::Unhonored
-            } else if !policy.accepts_self_signature_hash(revocation) {
-                Withdrawal::Weak
-            } else {
-                Withdrawal::Sound
+/// Each self-signature over the object is withdrawn by those no older than
+/// it, since a later one re-certifies what they revoked, so the latest of
+/// each soundness is all there is to compare it with, however many there
+/// are.
+#[derive(Debug, Default)]
+struct Withdrawals {
+    unhonored: Option<u32>,
+    weak: Option<u32>,
+    sound: Option<u32>,
+}
+
+impl Withdrawals {
+    /// The certification revocations among `statements`, all over one
+    /// object, made by `now` and the clock skew: what one dated later
+    /// withdraws is still in force, and may be a restriction.
+    fn of(statements: &[Statement<'_>], policy: &Policy, now: u64) -> Withdrawals {
+        let mut withdrawals = Withdrawals::default();
+        for (revocation, honored) in of_type(statements, |signature_type| {
+            signature_type == SignatureType::CERTIFICATION_REVOCATION
+        }) {
+            let created = revocation.creation_time();
+            if u64::from(created) > policy.horizon(now) {
+                continue;
             }
-        })
-        .max()
+            let latest = if !honored || has_expired(revocation, now) {
+                &mut withdrawals.unhonored
+            } else if !policy.accepts_self_signature_hash(revocation) {
+                &mut withdrawals.weak
+            } else {
+                &mut withdrawals.sound
+            };
+            *latest = (*latest).max(Some(created));
+        }
+        withdrawals
+    }
+
+    /// How a self-signature over the object made at `created` is withdrawn:
+    /// the soundest way, or `None` if it is not.
+    fn withdraw(&self, created: u32) -> Option<Withdrawal> {
+        [
+            (self.sound, Withdrawal::Sound),
+            (self.weak, Withdrawal::Weak),
+            (self.unhonored, Withdrawal::Unhonored),
+        ]
+        .into_iter()
+        .find(|(latest, _)| latest.is_some_and(|latest| latest >= created))
+        .map(|(_, withdrawal)| withdrawal)
+    }
 }
 
 /// A governing self-signature over the primary key that is in force.
@@ -1099,41 +1118,48 @@ struct SelfSignature<'a> {
 }
 
 impl<'a> SelfSignature<'a> {
-    /// Of `governing`, the self-signatures that govern one object, `user_id`
-    /// or the primary key alone, those in force as of `now`: none if the
-    /// primary key has withdrawn them, with one of its certification
-    /// `revocations` over the object, and otherwise those that have not
-    /// expired.
+    /// Of `statements`, the primary key's over one object, `user_id` or the
+    /// primary key alone, the self-signatures in force as of `now`: of those
+    /// whose type `signature_type` accepts, dated within `made`, and valid,
+    /// the newest.
     ///
-    /// Withdrawn by a revocation irongall does not honor, they stay in force
-    /// unhonored, which refuses the certificate: what such a revocation
-    /// withdraws, irongall cannot tell. Withdrawn only by one over a hash on
-    /// which they could not grant, they stay in force as weak, which refuses
-    /// the certificate too. One that `policy` does not accept the hash of
-    /// stays in force as weak as well.
+    /// One the primary key has withdrawn is not valid, nor is one that has
+    /// expired. Withdrawn by a revocation irongall does not honor, it stays
+    /// valid and unhonored, which refuses the certificate if it governs: what
+    /// such a revocation withdraws, irongall cannot tell. Withdrawn only by
+    /// one over a hash on which it could not grant, it stays valid as weak,
+    /// which refuses the certificate too. One irongall does not honor itself,
+    /// or whose hash `policy` does not accept, stays valid as unhonored or
+    /// weak though it has expired, since what it states is not what irongall
+    /// goes by.
     fn in_force(
-        governing: Vec<Statement<'a>>,
+        statements: &[Statement<'a>],
+        signature_type: impl Fn(SignatureType) -> bool,
         user_id: Option<&'a UserId>,
-        revocations: impl Iterator<Item = Statement<'a>>,
+        made: &RangeInclusive<u64>,
         policy: &Policy,
         now: u64,
-    ) -> impl Iterator<Item = SelfSignature<'a>> {
-        let withdrawn = governing.first().and_then(|(signature, _)| {
-            withdrawal(signature.creation_time(), revocations, policy, now)
-        });
-        governing
-            .into_iter()
-            .filter(move |_| withdrawn != Some(Withdrawal::Sound))
-            .filter(move |(signature, _)| {
-                signature_expires(signature).is_none_or(|expires| now < expires)
-            })
-            .map(move |(signature, honored)| SelfSignature {
-                signature,
-                honored: honored && withdrawn != Some(Withdrawal::Unhonored),
-                weak: !policy.accepts_self_signature_hash(signature)
-                    || withdrawn == Some(Withdrawal::Weak),
-                user_id,
-            })
+    ) -> Vec<SelfSignature<'a>> {
+        let withdrawals = Withdrawals::of(statements, policy, now);
+        let valid = of_type(statements, signature_type)
+            .filter(|(signature, _)| made.contains(&u64::from(signature.creation_time())))
+            .filter_map(|(signature, honored)| {
+                let accepted = policy.accepts_self_signature_hash(signature);
+                if honored && accepted && has_expired(signature, now) {
+                    return None;
+                }
+                let withdrawal = withdrawals.withdraw(signature.creation_time());
+                if withdrawal == Some(Withdrawal::Sound) {
+                    return None;
+                }
+                Some(SelfSignature {
+                    signature,
+                    honored: honored && withdrawal != Some(Withdrawal::Unhonored),
+                    weak: !accepted || withdrawal == Some(Withdrawal::Weak),
+                    user_id,
+                })
+            });
+        newest(valid, |valid| valid.signature.creation_time())
     }
 }
 
@@ -1166,29 +1192,20 @@ impl<'a> Governing<'a> {
         })
         .next()
         .is_some();
-        let direct = govern(
-            of_type(over_key, |signature_type| {
-                signature_type == SignatureType::DIRECT_KEY
-            }),
-            &made,
-        );
-        let mut in_force: Vec<_> = SelfSignature::in_force(
-            direct,
+        let mut in_force = SelfSignature::in_force(
+            over_key,
+            |signature_type| signature_type == SignatureType::DIRECT_KEY,
             None,
-            certification_revocations(over_key),
+            &made,
             policy,
             now,
-        )
-        .collect();
+        );
         for (user_id, over_user_id) in certificate.user_ids().iter().zip(&statements.user_ids) {
-            let governing = govern(
-                of_type(over_user_id, SignatureType::is_certification),
-                &made,
-            );
             in_force.extend(SelfSignature::in_force(
-                governing,
+                over_user_id,
+                SignatureType::is_certification,
                 Some(user_id),
-                certification_revocations(over_user_id),
+                &made,
                 policy,
                 now,
             ));
@@ -1316,11 +1333,12 @@ fn subkey_standing(
     // been made when it says.
     let created = primary.creation_time().max(key.creation_time());
     let made = u64::from(created)..=policy.horizon(now);
-    let bindings = govern(
+    let bindings = newest(
         of_type(statements, |signature_type| {
             signature_type == SignatureType::SUBKEY_BINDING
-        }),
-        &made,
+        })
+        .filter(|(binding, _)| made.contains(&u64::from(binding.creation_time()))),
+        |(binding, _)| binding.creation_time(),
     );
     if bindings.is_empty() {
         return Err(Reason::UnboundSubkey);

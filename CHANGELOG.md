@@ -73,6 +73,16 @@ public API changes, since a verifier's verdicts are part of its contract.
   certificate, as `Reason::UnhonoredSelfSignature`; earlier releases let it
   withdraw what it did while it lasted. Key and subkey revocations still
   count whenever they were made.
+- Once a self-signature over a user ID or over the primary key has expired,
+  the newest older one that has not governs again, as RFC 9580 §5.2.3.10
+  selects the most recent valid self-signature. Earlier releases let the
+  object say nothing, so a restriction the older one stated was lifted where
+  another user ID granted signing, and a certificate with no other
+  self-signature was refused.
+- A self-signature irongall does not honor, or over a hash it refuses,
+  refuses its certificate while it governs though it states that it has
+  expired. Earlier releases passed over it from then on, which lifted
+  whatever it restricts that irongall does not read.
 
 ## [0.2.0] - 2026-11-13
 

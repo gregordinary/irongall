@@ -142,6 +142,13 @@
 //!   not, the narrowest holds. In a version 6 certificate a user ID only
 //!   restricts: the right to sign is its direct-key signature's to grant, as
 //!   §5.2.3.10 applies that signature's subpackets to the key.
+//! - **Expired self-signatures** give way to the newest older one over the
+//!   same object that has not expired, as Sequoia reads §5.2.3.10's most
+//!   recent valid self-signature; GnuPG takes the newest, and it has expired.
+//!   A subkey binding that has expired does not: its subkey signs nothing
+//!   more. A self-signature irongall does not honor, or over a hash it
+//!   refuses, does not expire, since what it leaves unread may restrict the
+//!   key.
 //! - **Signatures out of place** in a certificate count over the part they
 //!   are made over. RFC 9580 §10.1 places a certification after the user ID
 //!   it certifies, and a subkey's binding or revocation after the subkey, but

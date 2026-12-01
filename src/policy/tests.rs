@@ -2091,6 +2091,152 @@ fn a_withdrawal_stands_wherever_it_is_placed() {
     }
 }
 
+/// A statement its maker says is not exportable is meant for its maker
+/// alone (RFC 9580 §5.2.3.19): it grants nothing, marked critical or not,
+/// and still restricts.
+#[test]
+fn a_statement_that_is_not_exportable_grants_nothing() {
+    for version in [Version::V4, Version::V6] {
+        let primary = Key::ed25519(1, version, CREATED);
+        let subkey = Key::ed25519(2, version, CREATED);
+        // The subpacket, hashed or not, with the value given.
+        #[derive(Clone, Copy)]
+        enum Says {
+            Nothing,
+            Hashed(u8),
+            Critical(u8),
+            Unhashed(u8),
+        }
+        fn saying(signing: forge::Signing<'_>, says: Says) -> forge::Signing<'_> {
+            let exportable = SubpacketType::EXPORTABLE_CERTIFICATION;
+            match says {
+                Says::Nothing => signing,
+                Says::Hashed(value) => signing.hashed(exportable, &[value]),
+                Says::Critical(value) => signing.hashed_marked(exportable, true, &[value]),
+                Says::Unhashed(value) => signing.unhashed(exportable, &[value]),
+            }
+        }
+        let direct = |created: u32, flags: u8, says: Says| {
+            let signing = primary
+                .sign(SignatureType::DIRECT_KEY, created)
+                .key_flags(flags);
+            saying(signing, says).over_key(&primary)
+        };
+        let certified = |created: u32, flags: u8, says: Says| {
+            let signing = primary
+                .sign(SignatureType::POSITIVE_CERTIFICATION, created)
+                .key_flags(flags);
+            saying(signing, says).over_user_id(&primary, USER_ID)
+        };
+        let bound = |created: u32, says: Says, consents: Says| {
+            let back = subkey.sign(SignatureType::PRIMARY_KEY_BINDING, created);
+            let back = saying(back, consents).over_subkey(&primary, &subkey);
+            let signing = primary
+                .sign(SignatureType::SUBKEY_BINDING, created)
+                .key_flags(SIGN)
+                .embed(&back);
+            saying(signing, says).over_subkey(&primary, &subkey)
+        };
+        let judged = |direct: &[u8], certified: &[u8], bound: &[u8]| {
+            let certificate = forge::certificate(&[
+                &primary.primary(),
+                direct,
+                &forge::user_id(USER_ID),
+                certified,
+                &subkey.subkey(),
+                bound,
+            ]);
+            standings(&certificate, NOW)
+        };
+        let plain = direct(CREATED, CERTIFY | SIGN, Says::Nothing);
+        let name = certified(CREATED, CERTIFY | SIGN, Says::Nothing);
+        let grant = bound(CREATED, Says::Nothing, Says::Nothing);
+        let granted = [Ok(window(CREATED, None)); 2];
+        assert_eq!(judged(&plain, &name, &grant), granted);
+
+        // Exportable, said so or by default, or said where nothing covers it.
+        for says in [Says::Hashed(1), Says::Unhashed(0), Says::Unhashed(1)] {
+            assert_eq!(
+                judged(
+                    &direct(CREATED, CERTIFY | SIGN, says),
+                    &certified(CREATED, CERTIFY | SIGN, says),
+                    &bound(CREATED, says, says),
+                ),
+                granted
+            );
+        }
+        for says in [Says::Hashed(0), Says::Critical(0)] {
+            // A self-signature, alone or superseding one that grants, whether
+            // or not it would grant.
+            let refused = [Err(Reason::UnhonoredSelfSignature); 2];
+            for flags in [CERTIFY | SIGN, CERTIFY] {
+                for first in [&[][..], &plain] {
+                    let direct = [first, &direct(CREATED + DAY, flags, says)].concat();
+                    assert_eq!(judged(&direct, &name, &grant), refused);
+                }
+                for first in [&[][..], &name] {
+                    let certified = [first, &certified(CREATED + DAY, flags, says)].concat();
+                    assert_eq!(judged(&plain, &certified, &grant), refused);
+                }
+            }
+            // Superseded, it says nothing.
+            let earlier = [
+                certified(CREATED, CERTIFY, says),
+                certified(CREATED + DAY, CERTIFY | SIGN, Says::Nothing),
+            ]
+            .concat();
+            assert_eq!(judged(&plain, &earlier, &grant), granted);
+
+            // A binding.
+            for first in [&[][..], &grant] {
+                let bound = [first, &bound(CREATED + DAY, says, Says::Nothing)].concat();
+                assert_eq!(
+                    judged(&plain, &name, &bound),
+                    [granted[0], Err(Reason::UnhonoredBinding)]
+                );
+            }
+            // Revocations revoke, and what one that may lift a restriction
+            // withdraws, irongall cannot tell.
+            let revoked = saying(
+                primary.sign(SignatureType::SUBKEY_REVOCATION, CREATED + DAY),
+                says,
+            )
+            .over_subkey(&primary, &subkey);
+            assert_eq!(
+                judged(&plain, &name, &[&grant[..], &revoked].concat())[1],
+                Err(Reason::SubkeyRevoked)
+            );
+            let revoked = saying(
+                primary.sign(SignatureType::KEY_REVOCATION, CREATED + DAY),
+                says,
+            )
+            .over_key(&primary);
+            assert_eq!(
+                judged(&[&plain[..], &revoked].concat(), &name, &grant),
+                [Err(Reason::CertificateRevoked); 2]
+            );
+            let withdrawn = saying(
+                primary.sign(SignatureType::CERTIFICATION_REVOCATION, CREATED + DAY),
+                says,
+            )
+            .over_user_id(&primary, USER_ID);
+            assert_eq!(
+                judged(&plain, &[&name[..], &withdrawn].concat(), &grant),
+                refused
+            );
+        }
+        // A back-signature that says so gives no consent.
+        assert_eq!(
+            judged(
+                &plain,
+                &name,
+                &bound(CREATED, Says::Nothing, Says::Hashed(0))
+            ),
+            [granted[0], Err(Reason::MissingBackSignature)]
+        );
+    }
+}
+
 /// A statement over a user ID or a subkey restricts wherever it is placed.
 /// A packet put before it, which no signature covers, places it with
 /// another part, or with something passed over, or where its type does not

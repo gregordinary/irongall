@@ -341,12 +341,12 @@ fn well_formed(number: u8) -> Vec<u8> {
     }
 }
 
-/// A subpacket of a type irongall keeps without decoding is held to the
-/// length RFC 9580 gives the type, where it gives one, in either area
-/// (§5.2.5), and to nothing else. Read only to weigh what it restricts, the
-/// signature reads regardless.
+/// A Boolean is 0 or 1, and a subpacket of a type irongall keeps without
+/// decoding is held to the length RFC 9580 gives the type, where it gives
+/// one, and to nothing else, in either area (§5.2.5). Read only to weigh
+/// what it restricts, the signature reads regardless.
 #[test]
-fn undecoded_subpackets_are_held_to_their_length() {
+fn subpackets_are_held_to_their_form() {
     let notation = |name: &[u8], value: &[u8], said: (u16, u16)| {
         [
             &[0x80, 0, 0, 0][..],
@@ -359,9 +359,11 @@ fn undecoded_subpackets_are_held_to_their_length() {
     };
     // Each type with bodies of its length, and of others.
     type Bodies<'a> = &'a [&'a [u8]];
-    let cases: [(u8, Bodies<'_>, Bodies<'_>); 9] = [
-        (4, &[&[0x00], &[0x01], &[0x07]], &[&[], &[0x01, 0x00]]),
-        (7, &[&[0x01]], &[&[], &[0x01, 0x01]]),
+    let cases: [(u8, Bodies<'_>, Bodies<'_>); 10] = [
+        // Booleans, which are decoded: 0 or 1.
+        (4, &[&[0x00], &[0x01]], &[&[], &[0x02], &[0x01, 0x00]]),
+        (7, &[&[0x00], &[0x01]], &[&[], &[0xFF], &[0x01, 0x01]]),
+        (25, &[&[0x00], &[0x01]], &[&[], &[0x02], &[0x01, 0x01]]),
         (5, &[&[0x01, 0x78]], &[&[0x01], &[0x01, 0x78, 0x00]]),
         (
             12,
@@ -445,7 +447,7 @@ fn undecoded_subpackets_are_held_to_their_length() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 43);
+    assert_eq!(checked, 50);
 }
 
 #[test]

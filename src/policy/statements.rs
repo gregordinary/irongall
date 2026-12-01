@@ -44,7 +44,7 @@ const SEARCH_OCTETS: usize = 128;
 /// costs however little it hashes.
 const TRY_OVERHEAD: usize = 128;
 
-/// A signature and whether irongall honors it.
+/// A signature and whether irongall honors it as a certificate's statement.
 pub(super) type Statement<'a> = (&'a Signature, bool);
 
 /// A part of a certificate a statement may be over.
@@ -306,12 +306,19 @@ fn placed((signature, honored): Statement<'_>, prefix: Prefix) -> Statement<'_> 
     (signature, honored && prefix == Prefix::Matches)
 }
 
-/// Each of `honored` paired with `true`, then each of `unhonored` with
+/// Each of `honored`, a certificate's signatures that read, paired with
+/// whether irongall honors it as a statement, then each of `unhonored` with
 /// `false`.
+///
+/// One its maker says is not exportable is meant for its maker alone (RFC
+/// 9580 §5.2.3.19), so irongall does not honor it: it grants nothing, and
+/// restricts as any statement irongall does not honor.
 fn both<'a>(
     honored: &'a [Signature],
     unhonored: &'a [Signature],
 ) -> impl Iterator<Item = Statement<'a>> {
-    let honored = honored.iter().map(|signature| (signature, true));
+    let honored = honored
+        .iter()
+        .map(|signature| (signature, signature.is_exportable()));
     honored.chain(unhonored.iter().map(|signature| (signature, false)))
 }

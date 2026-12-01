@@ -88,6 +88,13 @@
 //!   subpacket does. §5.2.3.6 and §3.2 require such a version 6 signature to
 //!   be rejected: irongall rejects it as a signature over a document, and
 //!   weighs it as a certificate's statement only where it restricts.
+//! - **Statements that are not exportable** (§5.2.3.19) grant nothing,
+//!   whether or not the subpacket that says so is marked critical, and still
+//!   restrict: one that governs refuses its certificate or subkey, and a key
+//!   or subkey revocation revokes. §5.2.3.19 has an implementation that does
+//!   not represent a single user drop such a statement, which would let an
+//!   older one govern in its place. GnuPG and Sequoia act on it only when
+//!   they export a certificate.
 //! - **Issuers** say only which keys to try, so a signature is not refused
 //!   for naming its issuer as RFC 9580 forbids its maker to: with an Issuer
 //!   Key ID other than the low 64 bits of a version 4 Issuer Fingerprint

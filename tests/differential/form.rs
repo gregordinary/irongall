@@ -337,13 +337,11 @@ fn decoded_form(kind: u8, body: &[u8], version: u8) -> bool {
             Some((6, fingerprint)) => version == 6 && fingerprint.len() == 32,
             _ => false,
         },
-        // A Primary User ID (§5.2.3.27): a Boolean, 0 or 1.
-        25 => matches!(body, [0] | [1]),
+        // Exportable Certification, Revocable, and Primary User ID
+        // (§5.2.3.19, §5.2.3.20, §5.2.3.27): a Boolean, 0 or 1.
+        4 | 7 | 25 => matches!(body, [0] | [1]),
         // A reason for revocation (§5.2.3.31): a code, then a message.
         29 => !body.is_empty(),
-        // Exportable Certification and Revocable (§5.2.3.19, §5.2.3.20): a
-        // Boolean.
-        4 | 7 => body.len() == 1,
         // Trust Signature (§5.2.3.21): a level and an amount.
         5 => body.len() == 2,
         // Revocation Key (§5.2.3.23): a class, an algorithm, a fingerprint.

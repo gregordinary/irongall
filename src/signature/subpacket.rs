@@ -262,10 +262,11 @@ pub(super) fn fingerprint(body: &[u8], version: Version) -> Option<Fingerprint> 
     }
 }
 
-/// A Primary User ID's one octet, a Boolean (RFC 9580 §5.2.3.27): 1 for
+/// The one octet of a Boolean: a Primary User ID (RFC 9580 §5.2.3.27), an
+/// Exportable Certification (§5.2.3.19), or a Revocable (§5.2.3.20). 1 for
 /// true, 0 for false. Any other value is not well formed, rather than read
 /// as either.
-pub(super) fn primary_user_id(body: &[u8]) -> Option<bool> {
+pub(super) fn boolean(body: &[u8]) -> Option<bool> {
     match body {
         [0] => Some(false),
         [1] => Some(true),
@@ -317,12 +318,15 @@ const fn honors_critical(subpacket_type: SubpacketType, embedded: bool) -> bool 
         | SubpacketType::KEY_SERVER_PREFERENCES
         | SubpacketType::PREFERRED_KEY_SERVER => true,
         // Every other type, including those RFC 9580 defines whose meaning
-        // irongall does not implement: exportability, trust signatures and
-        // their regular expressions, revocability, revocation keys, notations
-        // (irongall knows no notation's name), policy URIs (which policy a
-        // signature was made under is for a person to read), signers' user
-        // IDs (irongall judges the key that signs, and does not say which of
-        // its user IDs signed), signature targets, and intended recipients.
+        // irongall does not implement, or implements only in part:
+        // exportability, whose critical form a conforming signer uses for a
+        // signature not meant for others (§5.2.3.19), and revocability, each
+        // read in a certificate's statements alone; trust signatures and
+        // their regular expressions, revocation keys, notations (irongall
+        // knows no notation's name), policy URIs (which policy a signature
+        // was made under is for a person to read), signers' user IDs
+        // (irongall judges the key that signs, and does not say which of its
+        // user IDs signed), signature targets, and intended recipients.
         _ => false,
     }
 }
@@ -334,8 +338,6 @@ const fn honors_critical(subpacket_type: SubpacketType, embedded: bool) -> bool 
 /// verifier ignores. A type of no fixed length is of any.
 fn of_expected_length(subpacket_type: SubpacketType, body: &[u8]) -> bool {
     match subpacket_type {
-        // A Boolean (§5.2.3.19, §5.2.3.20).
-        SubpacketType::EXPORTABLE_CERTIFICATION | SubpacketType::REVOCABLE => body.len() == 1,
         // A depth and an amount (§5.2.3.21).
         SubpacketType::TRUST_SIGNATURE => body.len() == 2,
         // A class, an algorithm, and a version 4 fingerprint (§5.2.3.23).
@@ -425,7 +427,9 @@ pub(super) fn read_area(
             | SubpacketType::KEY_EXPIRATION_TIME => time(body).is_some(),
             SubpacketType::ISSUER_KEY_ID => key_id(body).is_some(),
             SubpacketType::ISSUER_FINGERPRINT => fingerprint(body, version).is_some(),
-            SubpacketType::PRIMARY_USER_ID => primary_user_id(body).is_some(),
+            SubpacketType::PRIMARY_USER_ID
+            | SubpacketType::EXPORTABLE_CERTIFICATION
+            | SubpacketType::REVOCABLE => boolean(body).is_some(),
             SubpacketType::REASON_FOR_REVOCATION => revocation_reason(body).is_some(),
             other => of_expected_length(other, body),
         };

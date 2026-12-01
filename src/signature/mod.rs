@@ -47,19 +47,20 @@
 //! it be read regardless. Beyond the structure and lengths of the packet:
 //!
 //! - A subpacket of a type irongall decodes that is not of the type's form,
-//!   and one of a type it keeps without decoding whose length is not the
-//!   one RFC 9580 gives the type (§5.2.5): Exportable Certification,
-//!   Revocable, Trust Signature, Revocation Key, Notation Data whose lengths
-//!   do not add up, Signature Target, Intended Recipient Fingerprint, and
-//!   Preferred AEAD Ciphersuites. The form of such a type is not otherwise
-//!   checked.
+//!   such as an Exportable Certification, a Revocable, or a Primary User ID
+//!   that is neither 0 nor 1, and one of a type it keeps without decoding
+//!   whose length is not the one RFC 9580 gives the type (§5.2.5): Trust
+//!   Signature, Revocation Key, Notation Data whose lengths do not add up,
+//!   Signature Target, Intended Recipient Fingerprint, and Preferred AEAD
+//!   Ciphersuites. The form of such a type is not otherwise checked.
 //! - A signature without a creation time in its hashed area (RFC 9580
 //!   §5.2.3.11).
 //! - A version 6 salt of a size other than its hash algorithm's (RFC 9580
 //!   §5.2.3).
 //! - A hashed subpacket marked critical that irongall does not honor (RFC 9580
-//!   §5.2.3.7). It honors the types it decodes, and those whose meaning cannot
-//!   change what a signature is worth: algorithm preferences, features, key
+//!   §5.2.3.7). It honors the types it decodes, but for exportability and
+//!   revocability, and those whose meaning cannot change what a signature is
+//!   worth: algorithm preferences, features, key
 //!   server preferences, and the preferred key server. Any other type marked
 //!   critical refuses the signature, among them exportability, trust
 //!   signatures and their regular expressions, revocability, revocation keys,
@@ -517,8 +518,16 @@ impl Signature {
     /// primary one (RFC 9580 §5.2.3.27).
     pub fn is_primary_user_id(&self) -> bool {
         self.last_hashed(SubpacketType::PRIMARY_USER_ID)
-            .and_then(subpacket::primary_user_id)
+            .and_then(subpacket::boolean)
             .unwrap_or(false)
+    }
+
+    /// Whether the signature is meant for users other than its maker: not
+    /// one that says in its hashed area that it is not exportable (RFC 9580
+    /// §5.2.3.19).
+    pub(crate) fn is_exportable(&self) -> bool {
+        self.last_hashed(SubpacketType::EXPORTABLE_CERTIFICATION)
+            .is_none_or(|body| subpacket::boolean(body) == Some(true))
     }
 
     /// Why a revocation revokes, if it says (RFC 9580 §5.2.3.31).

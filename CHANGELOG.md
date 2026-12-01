@@ -23,6 +23,9 @@ public API changes, since a verifier's verdicts are part of its contract.
   §10.4 makes a detached signature one or more of them. Earlier releases
   read it as a document with no signatures. Data whose every signature is
   passed over still reads, with the reasons kept.
+- A signature whose Exportable Certification or Revocable subpacket is
+  neither 0 nor 1 is refused as malformed, as one whose Primary User ID is
+  neither is. Earlier releases checked only its length.
 
 ### Fixed
 
@@ -40,6 +43,12 @@ public API changes, since a verifier's verdicts are part of its contract.
   that the subpacket not be ignored, and irongall acts on neither. Earlier
   releases ignored both. GnuPG, Sequoia, and OpenPGP.js do not mark either
   critical unless asked to.
+- A certificate's statement that says it is not exportable grants nothing,
+  as RFC 9580 §5.2.3.19 means it for its maker alone, and still restricts:
+  one that governs refuses its certificate or subkey as
+  `Reason::UnhonoredSelfSignature` or `Reason::UnhonoredBinding`, and a
+  revocation revokes. Earlier releases weighed it as any other unless the
+  subpacket was marked critical.
 
 ## [0.2.0] - 2026-11-13
 

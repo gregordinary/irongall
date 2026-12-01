@@ -121,9 +121,13 @@
 //! that does not read, octets after its material, or an integer of its
 //! material whose length is not written as RFC 9580 requires (§3.2). Nor does
 //! it honor a certificate's statement whose hash prefix is not its hash's
-//! (§5.2.3.6). None of these is covered by the signature, so passing over
+//! (§5.2.3.6). Most of these are covered by no signature, so passing over
 //! such a signature would let anyone who handles the certificate lift a
-//! restriction by changing them.
+//! restriction by changing them. Nor, last, does it honor a statement that
+//! says it is not exportable (§5.2.3.19), marked critical or not: its maker
+//! meant it for themselves alone, so it grants nothing to anyone else, and
+//! passing over it would let an older statement govern in its place. A
+//! back-signature that says so gives no consent.
 //!
 //! An Ed25519 signature over a hash shorter than 256 bits never verifies
 //! (RFC 9580 §5.2.3.3 and §5.2.3.4), but its equation still establishes the
@@ -601,9 +605,9 @@ pub enum Reason {
     /// A self-signature that governs the certificate's primary key is one
     /// irongall does not honor, or a certification revocation that withdraws
     /// one is: it carries a critical subpacket whose meaning irongall does not
-    /// implement, is malformed where verifying it does not look, or carries
-    /// a hash prefix that is not its hash's (see the [module
-    /// documentation](self)).
+    /// implement, is malformed where verifying it does not look, carries a
+    /// hash prefix that is not its hash's, or says it is not exportable (see
+    /// the [module documentation](self)).
     UnhonoredSelfSignature,
     /// A self-signature that governs the certificate's primary key, or a
     /// certification revocation that withdraws one, rests on a hash on which
@@ -632,9 +636,10 @@ pub enum Reason {
     /// The subkey's governing binding is one irongall does not honor: it
     /// carries a critical subpacket whose meaning irongall does not
     /// implement, is malformed where verifying it does not look, carries a
-    /// hash prefix that is not its hash's, or embeds in its unhashed area a
-    /// back-signature that states an expiration, which the binding does not
-    /// cover (see the [module documentation](self)).
+    /// hash prefix that is not its hash's, says it is not exportable, or
+    /// embeds in its unhashed area a back-signature that states an
+    /// expiration, which the binding does not cover (see the [module
+    /// documentation](self)).
     UnhonoredBinding,
     /// The subkey's governing binding rests on a hash the policy does not
     /// accept, or on one shorter than its public-key algorithm allows.
@@ -1331,8 +1336,9 @@ fn subkey_standing(
 /// [`Reason::MissingBackSignature`] if the binding embeds none that counts.
 ///
 /// A back-signature counts if it is a primary key binding (0x19) that
-/// verifies as `subkey`'s over the two keys, rests on a hash the policy
-/// accepts, and is dated within `made`: no earlier than the creation of the
+/// verifies as `subkey`'s over the two keys, does not say it is not
+/// exportable, rests on a hash the policy accepts, and is dated within
+/// `made`: no earlier than the creation of the
 /// later of the two keys, since a signature claiming to predate the keys it
 /// speaks about cannot have been made when it says, and no later than the
 /// time judged at and the clock skew, since consent dated later is not yet
@@ -1361,6 +1367,7 @@ fn back_signature_lapse(
     let mut counts = |back: &&Signature| {
         back.signature_type() == SignatureType::PRIMARY_KEY_BINDING
             && made.contains(&u64::from(back.creation_time()))
+            && back.is_exportable()
             && policy.accepts_hash_of(back)
             && back.verify_with(subkey, subject).is_ok()
     };

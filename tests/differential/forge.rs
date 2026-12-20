@@ -47,13 +47,13 @@ pub(crate) fn rsa(
     created: u32,
 ) -> (Vec<u8>, impl Fn(&[u8]) -> SignatureBytes) {
     use rsa::traits::PublicKeyParts as _;
-    let secret = rsa::RsaPrivateKey::new(&mut crate::make::rng(seed), bits).unwrap();
+    let secret = rsa::PrivateKey::new(&mut crate::make::rng(seed), bits).unwrap();
     let body = [
         &[4][..],
         &created.to_be_bytes(),
         &[1],
-        &mpi(&secret.n().to_bytes_be()),
-        &mpi(&secret.e().to_bytes_be()),
+        &mpi(&secret.n().to_be_bytes_trimmed_vartime()),
+        &mpi(&secret.e().to_be_bytes_trimmed_vartime()),
     ]
     .concat();
     // The DER prefix of a SHA2-256 DigestInfo (RFC 9580 §5.2.2, Table 24).

@@ -29,14 +29,14 @@ unreachable_pub = "warn"
 # The scalar engine is the reference. The SIMD engines the default features add
 # are left out, since no test reads through them.
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
-# rPGP's version. The differential tests read through it where rPGP's Ed25519
-# verification departs from irongall's, so it moves when rPGP's does.
-ed25519-dalek = { version = "2.2", default-features = false }
+# rPGP's version. The differential tests decode Ed25519 points through it, as
+# rPGP reads a key's, so it moves when rPGP's does.
+ed25519-dalek = { version = "3", default-features = false }
 num-bigint = "0.5"
-pgp = { version = "0.21.1", default-features = false }
-# rPGP generates keys and signs through `rand_core` 0.6, which this implements.
-rand_chacha = "0.3"
-rsa = { version = "0.9", default-features = false }
+pgp = { version = "0.23", default-features = false }
+# rPGP generates keys and signs through `rand_core` 0.10, which this implements.
+rand_chacha = "0.10"
+rsa = { version = "0.10", default-features = false }
 sha1 = "0.11"
 sha2 = "0.11"
 sha3 = "0.12"

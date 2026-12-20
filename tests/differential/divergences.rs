@@ -120,7 +120,9 @@ fn each_divergence() {
     );
 
     // The identity as a key, under which R = B and S = 1 is a signature over
-    // every document; and a signature whose R is the identity.
+    // every document, and a signature whose R is of small order: both refuse
+    // them, irongall as libsodium does and rPGP as ed25519-dalek's strict
+    // verification does.
     for version in [KeyVersion::V4, KeyVersion::V6] {
         let key = only_key(&forge::ed25519_key(
             version,
@@ -133,9 +135,9 @@ fn each_divergence() {
         };
         for other in [&b"any"[..], b"document at all"] {
             let data = make::detached(&forger, HashAlgorithm::Sha256, false, other, 4003).unwrap();
-            expect(
+            assert_eq!(
                 compare::verify(&only_signature(&data), &key, Over::Document(other)).unwrap(),
-                Divergence::InvalidKey,
+                Some(Verdict::Refused)
             );
         }
 
@@ -146,9 +148,9 @@ fn each_divergence() {
             sign: |digest: &[u8]| forge::ed25519_signature(version, sign(digest)),
         };
         let data = make::detached(&forger, HashAlgorithm::Sha256, false, document, 4004).unwrap();
-        expect(
+        assert_eq!(
             compare::verify(&only_signature(&data), &key, over).unwrap(),
-            Divergence::SmallOrderR,
+            Some(Verdict::Refused)
         );
     }
 
@@ -157,7 +159,7 @@ fn each_divergence() {
     let (primary, secret) = signer(v6_ed25519);
     let subkey = signer(v4_ed25519).0;
     let mut config = SignatureConfig::v6(
-        make::rng(4005),
+        &mut make::rng(4005),
         SignatureType::SubkeyBinding,
         PublicKeyAlgorithm::Ed25519,
         HashAlgorithm::Sha256,
@@ -338,7 +340,7 @@ fn each_divergence() {
         );
     }
 
-    assert_eq!(seen.len(), 12);
+    assert_eq!(seen.len(), 10);
 }
 
 /// A subpacket of type `kind`, with a one-octet length.

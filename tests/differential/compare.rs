@@ -28,7 +28,8 @@ use irongall::signature::{SignatureMaterial, SignatureType, Subject, SubpacketTy
 use pgp::packet::{PacketHeader, PacketParser, SignatureVersionSpecific};
 use pgp::ser::Serialize as _;
 use pgp::types::{
-    EddsaLegacyPublicParams, KeyDetails as _, PublicParams, SignatureBytes, Tag as RpgpTag,
+    EddsaLegacyPublicParams, ExpirationDuration, KeyDetails as _, PublicParams, SignatureBytes,
+    Tag as RpgpTag,
 };
 use rsa::traits::PublicKeyParts as _;
 
@@ -442,8 +443,16 @@ fn same_key(
     }
     match (ours.material(), theirs.public_params()) {
         (KeyMaterial::Rsa { modulus, exponent }, PublicParams::RSA(params)) => {
-            same("an RSA modulus", modulus, &params.key.n().to_bytes_be())?;
-            same("an RSA exponent", exponent, &params.key.e().to_bytes_be())
+            same(
+                "an RSA modulus",
+                modulus,
+                &*params.key.n().to_be_bytes_trimmed_vartime(),
+            )?;
+            same(
+                "an RSA exponent",
+                exponent,
+                &*params.key.e().to_be_bytes_trimmed_vartime(),
+            )
         }
         (KeyMaterial::Ed25519(point), PublicParams::Ed25519(params)) => {
             same("an Ed25519 key", point, params.key.as_bytes())
@@ -544,11 +553,11 @@ fn same_signature(
             theirs.created().map(|time| time.as_secs()),
         )?;
     }
-    // A zero expiration is none (RFC 9580 §5.2.3.18, §5.2.3.13).
-    let expiration = |duration: Option<pgp::types::Duration>| {
-        duration
-            .map(|duration| duration.as_secs())
-            .filter(|&seconds| seconds != 0)
+    // A zero expiration is none (RFC 9580 §5.2.3.18, §5.2.3.13), which rPGP
+    // reads as such.
+    let expiration = |duration: Option<ExpirationDuration>| match duration {
+        Some(ExpirationDuration::Expiring { duration }) => Some(duration.get()),
+        Some(ExpirationDuration::NoExpiration) | None => None,
     };
     if once(SubpacketType::SIGNATURE_EXPIRATION_TIME) {
         same(
@@ -687,7 +696,7 @@ impl<'a> Over<'a> {
 /// so a reason their verdicts on a signature differ, or a reason only one of
 /// them reads a packet.
 ///
-/// Of the verdicts, the first seven are irongall refusing what rPGP verifies;
+/// Of the verdicts, the first five are irongall refusing what rPGP verifies;
 /// framing and encoding, the next two, go either way; and the three after
 /// are rPGP refusing what irongall verifies. Of the readings, the first
 /// ten are irongall refusing to frame or read what rPGP reads, and the
@@ -708,14 +717,6 @@ pub(crate) enum Divergence {
     /// The key's RSA modulus is narrower than 2048 bits, which RFC 9580
     /// §12.4 forbids verifying with.
     ShortModulus,
-    /// The key is not a valid key: an RSA modulus that is even or an RSA
-    /// exponent that is even or below 3, or an Ed25519 point that is encoded
-    /// non-canonically or of small order. A small-order Ed25519 key verifies
-    /// a signature over any document under rPGP.
-    InvalidKey,
-    /// The Ed25519 signature's R is a point of small order, which irongall
-    /// refuses as libsodium does.
-    SmallOrderR,
     /// A text signature over a document that is not UTF-8, which RFC 9580
     /// §5.2.4 has the text a text signature is made over encoded in. rPGP
     /// hashes the octets as they are.
@@ -927,27 +928,11 @@ fn refused(
         VerifyError::ModulusTooShort => rsa(key)
             .is_some_and(|(modulus, _)| bit_length(&modulus) < 2048)
             .then_some(Divergence::ShortModulus),
-        VerifyError::InvalidKey => {
-            let invalid = match (rsa(key), ed25519(key)) {
-                (Some((modulus, exponent)), _) => {
-                    // An even exponent covers 0 and 2.
-                    even(&modulus) || even(&exponent) || exponent == [1]
-                }
-                (_, Some(point)) => non_canonical(&point) || small_order(&point),
-                _ => false,
-            };
-            invalid.then_some(Divergence::InvalidKey)
-        }
         VerifyError::BadSignature | VerifyError::HashPrefixMismatch => {
             if framed_differently(signature, over) {
                 Some(Divergence::FramedBySignatureVersion)
             } else if reencoded_subject(signature, over) {
                 Some(Divergence::Reencoded)
-            } else if let (VerifyError::BadSignature, Some(_), SignatureMaterial::Ed25519(rs)) =
-                (error, ed25519(key), signature.irongall.material())
-            {
-                small_order(rs[..32].try_into().expect("R is 32 octets"))
-                    .then_some(Divergence::SmallOrderR)
             } else {
                 None
             }
@@ -1038,20 +1023,10 @@ fn implemented(number: u8) -> bool {
 /// An RSA key's modulus and exponent, big-endian without leading zeros.
 fn rsa(key: &pgp::packet::PublicKey) -> Option<(Vec<u8>, Vec<u8>)> {
     match key.public_params() {
-        PublicParams::RSA(params) => {
-            Some((params.key.n().to_bytes_be(), params.key.e().to_bytes_be()))
-        }
-        _ => None,
-    }
-}
-
-/// An Ed25519 key's encoding, of either algorithm.
-fn ed25519(key: &pgp::packet::PublicKey) -> Option<[u8; 32]> {
-    match key.public_params() {
-        PublicParams::Ed25519(params) => Some(*params.key.as_bytes()),
-        PublicParams::EdDSALegacy(EddsaLegacyPublicParams::Ed25519 { key }) => {
-            Some(*key.as_bytes())
-        }
+        PublicParams::RSA(params) => Some((
+            params.key.n().to_be_bytes_trimmed_vartime().into_vec(),
+            params.key.e().to_be_bytes_trimmed_vartime().into_vec(),
+        )),
         _ => None,
     }
 }
@@ -1061,23 +1036,4 @@ fn bit_length(value: &[u8]) -> usize {
     value
         .first()
         .map_or(0, |&top| value.len() * 8 - top.leading_zeros() as usize)
-}
-
-/// Whether a big-endian integer is even.
-fn even(value: &[u8]) -> bool {
-    value.last().is_none_or(|&low| low & 1 == 0)
-}
-
-/// Whether an Ed25519 point's encoding is non-canonical: its y coordinate,
-/// the low 255 bits, little-endian, is p = 2^255 - 19 or more.
-fn non_canonical(encoding: &[u8; 32]) -> bool {
-    encoding[0] >= 0xED
-        && encoding[1..31].iter().all(|&byte| byte == 0xFF)
-        && encoding[31] & 0x7F == 0x7F
-}
-
-/// Whether an encoding names a point of small order: one whose order
-/// divides 8.
-fn small_order(encoding: &[u8; 32]) -> bool {
-    ed25519_dalek::VerifyingKey::from_bytes(encoding).is_ok_and(|point| point.is_weak())
 }

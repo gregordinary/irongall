@@ -64,7 +64,7 @@ pub(crate) fn certificate(shape: &Shape, seed: u64) -> SignedSecretKey {
         .subkey(encryption)
         .build()
         .expect("key parameters")
-        .generate(rng(seed))
+        .generate(&mut rng(seed))
         .expect("key generation")
 }
 
@@ -89,16 +89,16 @@ pub(crate) fn detached(
     let signer = Box::new(signer);
     let password = Password::empty();
     let signature = if text {
-        DetachedSignature::sign_text_data(rng(seed), &signer, &password, hash, document)
+        DetachedSignature::sign_text_data(&mut rng(seed), &signer, &password, hash, document)
     } else {
-        DetachedSignature::sign_binary_data(rng(seed), &signer, &password, hash, document)
+        DetachedSignature::sign_binary_data(&mut rng(seed), &signer, &password, hash, document)
     };
     Some(signature.ok()?.to_bytes().expect("serializing a signature"))
 }
 
 /// A cleartext signed message over `text` by `signer`, armored.
 pub(crate) fn cleartext(signer: &dyn SigningKey, text: &str, seed: u64) -> Vec<u8> {
-    CleartextSignedMessage::sign(rng(seed), text, &Box::new(signer), &Password::empty())
+    CleartextSignedMessage::sign(&mut rng(seed), text, &Box::new(signer), &Password::empty())
         .expect("signing a cleartext message")
         .to_armored_bytes(Default::default())
         .expect("armoring a cleartext message")

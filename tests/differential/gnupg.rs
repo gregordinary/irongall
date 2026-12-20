@@ -41,8 +41,10 @@ fn vectors() {
             "nistp256",
             &[(Verdict::Diverged(Divergence::UnsupportedAlgorithm), 2)],
         ),
-        // rPGP does not verify over brainpoolP256r1 either.
-        ("brainpoolp256r1", &[(Verdict::Refused, 2)]),
+        (
+            "brainpoolp256r1",
+            &[(Verdict::Diverged(Divergence::UnsupportedAlgorithm), 2)],
+        ),
         // A version 5 certificate, which irongall does not assemble.
         ("ed448", &[]),
         ("ed25519-signing", &[(Verdict::Verified, 3)]),

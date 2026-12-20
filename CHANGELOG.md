@@ -9,7 +9,7 @@ caller must act on is prefixed **Breaking.**
 A change to what irongall accepts is recorded even when no signature of the
 public API changes, since a verifier's verdicts are part of its contract.
 
-## [Unreleased]
+## [0.2.2] - 2026-12-20
 
 ### Changed
 
@@ -20,6 +20,24 @@ public API changes, since a verifier's verdicts are part of its contract.
   releases refused such a subkey as `policy::Reason::WeakBinding`, or as
   `policy::Reason::MissingBackSignature` where only its back-signature rested
   on SHA-1, where GnuPG accepts it.
+
+### Fixed
+
+- The Conformance section says what a postdated statement in a certificate
+  counts for: a self-signature or subkey binding does not govern, a
+  certification revocation withdraws nothing, and a back-signature gives no
+  consent, while a key or subkey revocation revokes whenever it is dated. It
+  said only that postdated signatures are refused, which holds for a
+  document's.
+- The `cert` module documentation says that a Secret Subkey packet refuses
+  the certificate it is found in, and a Secret Key packet only the
+  transferable secret key it begins. It named the second alone.
+- The `keyring` module documentation says that a key is read and prepared
+  again for each signature it is tried with, so the work of a search grows
+  with the signatures times the keys, which `policy::Policy::max_signatures`
+  bounds; `policy::Authority::new` says how often judging a certificate
+  checks and prepares each of its keys. Both said only what a signature
+  costs.
 
 ## [0.2.1] - 2026-12-01
 
@@ -387,6 +405,7 @@ The first release.
   with their fingerprints and key IDs, signatures and their subpackets,
   certificates, and the hash functions.
 
+[0.2.2]: https://github.com/gregordinary/irongall/releases/tag/v0.2.2
 [0.2.1]: https://github.com/gregordinary/irongall/releases/tag/v0.2.1
 [0.2.0]: https://github.com/gregordinary/irongall/releases/tag/v0.2.0
 [0.1.2]: https://github.com/gregordinary/irongall/releases/tag/v0.1.2

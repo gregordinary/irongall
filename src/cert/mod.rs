@@ -117,9 +117,14 @@
 //! A certificate is refused whole, and the keyring read on from the next
 //! certificate, when it does not begin with a Public Key packet, when its
 //! primary key does not read, or when it holds a packet no certificate holds:
-//! secret key material, a message, or a packet of an unknown critical type
-//! (RFC 9580 §4.3). A Secret Key packet begins a certificate of its own, so a
-//! secret key exported beside public ones refuses only itself.
+//! a Secret Subkey, a message, or a packet of an unknown critical type
+//! (RFC 9580 §4.3). Secret key material is refused either way, but what is
+//! refused with it depends on its packet. A Secret Subkey packet refuses the
+//! certificate it is found in. A Secret Key packet begins a transferable
+//! secret key (RFC 9580 §10.2), and so a certificate of its own, which is
+//! refused as one that does not begin with a Public Key packet: a secret key
+//! exported beside public ones refuses only itself, and the certificate
+//! before it is read as it is.
 //!
 //! A failure in the packet framing ends the keyring, since nothing after it can
 //! be located, and refuses the certificate it was found in: a certificate cut

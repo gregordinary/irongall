@@ -441,7 +441,8 @@ impl Policy {
     /// a document's signature dated later is refused, a self-signature or
     /// binding dated later does not govern, a certification revocation dated
     /// later withdraws nothing, and a back-signature dated later gives no
-    /// consent.
+    /// consent. A key or subkey revocation's date is not held to it: a
+    /// revocation counts whenever it was made, since it only restricts.
     pub fn clock_skew(&self) -> u64 {
         self.clock_skew
     }

@@ -218,8 +218,13 @@
 //!   as one over MD5 is. RFC 9580 forbids making them, by a version 4 key
 //!   included (Table 27).
 //! - **Postdated signatures**, dated later than the time of judgement and
-//!   the policy's [clock skew](policy::Policy::clock_skew), are refused.
-//!   GnuPG accepts them.
+//!   the policy's [clock skew](policy::Policy::clock_skew), are refused over
+//!   a document, where GnuPG accepts them. In a certificate, a postdated
+//!   self-signature or subkey binding does not govern, a postdated
+//!   certification revocation withdraws nothing, and a postdated
+//!   back-signature gives no consent. A key or subkey revocation counts
+//!   whenever it is dated, since it only restricts: a postdated one revokes
+//!   at once.
 //! - **Expired keys** verify nothing once their authority has lapsed, not
 //!   even a signature dated within it, since a signature's date is its
 //!   signer's claim. GnuPG reports such a signature as made by an expired

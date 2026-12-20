@@ -76,8 +76,15 @@
 //! is read once, so that the work of trying it grows with the keys tried and
 //! with the signature, not with the two multiplied. A key it is tried with
 //! costs a public-key operation only if the two octets of its hash the
-//! signature carries are those of the hash. A certificate's own signatures are
-//! verified only once one of its keys has made a signature on the document.
+//! signature carries are those of the hash. Nothing of a key is kept from one
+//! signature to the next: each signature tried with it reads its material
+//! again, which for a version 4 key that writes its integers with leading
+//! zero octets is a pass over as many as 16 KB, and prepares it again for the
+//! public-key operation it reaches. So the work of the whole search grows
+//! with the signatures times the keys each is tried with, a product the
+//! policy's [`max_signatures`](Policy::max_signatures) bounds. A certificate's
+//! own signatures are verified only once one of its keys has made a
+//! signature on the document.
 
 #[cfg(test)]
 mod tests;

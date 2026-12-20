@@ -889,7 +889,13 @@ impl<'a> Authority<'a> {
     /// the subkey. The search for what the signatures that are not over the
     /// part they are placed with are over adds at most one more for each
     /// signature, and hashes at most 128 octets for each octet of them (see
-    /// the [module documentation](self)).
+    /// the [module documentation](self)). Besides these, each of its keys is
+    /// checked and prepared for its operations: the primary key checked twice
+    /// and prepared once, and each subkey checked once, to tell whether the
+    /// policy accepts it, and prepared once a back-signature is checked with
+    /// it. For an Ed25519 key each of these decodes its point, about a twelfth
+    /// of the work of a verification; for an RSA key the checks take none of
+    /// the arithmetic, and preparing it about the work of a verification.
     ///
     /// A signature of the primary key's version and algorithm reaches its
     /// public-key operation over the part it is placed with, whatever its

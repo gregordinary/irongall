@@ -898,6 +898,19 @@ fn what_an_unhonored_reading_overlooks() {
         assert!(signature.key_flags().unwrap().may_sign());
     }
 
+    // The same framing in the hashed area, which the signature covers,
+    // refuses it in either reading, and for the same reason.
+    for broken in [vec![0x05, 0x10], vec![0x00], vec![0xFF, 0x00]] {
+        let hashed = [created(), signing.clone(), broken].concat();
+        let body = body(4, 0x18, 27, 8, &hashed, &[], &[0x11; 64]);
+        let honored = parse(&body).unwrap_err();
+        let unhonored = parse_with(&body, Signature::from_packet_unhonored).unwrap_err();
+        assert_eq!(
+            (unhonored.kind(), unhonored.offset()),
+            (honored.kind(), honored.offset())
+        );
+    }
+
     // What a subpacket that is not of its type's form says is taken for the
     // more restrictive of what it might.
     for malformed in [&[][..], &[2], &[1, 1], &[0xFF]] {

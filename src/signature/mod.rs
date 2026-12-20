@@ -290,8 +290,10 @@ impl Signature {
     /// octets after the material, which are passed over; and an integer of the
     /// material whose length is not written as RFC 9580 §3.2 requires, whose
     /// value is read regardless. What verifying the signature needs must read:
-    /// its structure, its hashed area's subpackets, its creation time, and the
-    /// values of its material.
+    /// its structure, its creation time, the values of its material, and its
+    /// hashed area's subpackets as far as their framing goes, so a hashed area
+    /// whose subpackets do not read refuses the signature, where an unhashed
+    /// one does not.
     ///
     /// Such a signature is one irongall cannot honor, and nothing may act on
     /// what it grants. It exists so that judging a certificate can weigh it
@@ -300,7 +302,9 @@ impl Signature {
     /// unhashed area, the packet's length, and the lengths of the material's
     /// integers are covered by no signature, so without this, anyone who
     /// handles a certificate could make a revocation in it go unread by
-    /// altering them.
+    /// altering them. The hashed area is covered, so whoever alters how its
+    /// subpackets are framed only makes the signature fail to verify, as
+    /// removing it would.
     pub(crate) fn from_packet_unhonored(packet: &Packet<'_>) -> Result<Signature, PacketError> {
         Signature::read_packet(packet, Unhonored::Overlook)
     }

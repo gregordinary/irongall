@@ -9,6 +9,18 @@ caller must act on is prefixed **Breaking.**
 A change to what irongall accepts is recorded even when no signature of the
 public API changes, since a verifier's verdicts are part of its contract.
 
+## [Unreleased]
+
+### Changed
+
+- A subkey binding made over SHA-1 before 1 February 2023 grants, and a
+  back-signature made over it before then consents, as a self-signature over
+  the primary key made so grants, unless the policy holds old self-signatures
+  to its hashes (`policy::Policy::with_old_self_signature_hashes`). Earlier
+  releases refused such a subkey as `policy::Reason::WeakBinding`, or as
+  `policy::Reason::MissingBackSignature` where only its back-signature rested
+  on SHA-1, where GnuPG accepts it.
+
 ## [0.2.1] - 2026-12-01
 
 ### Added

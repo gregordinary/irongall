@@ -110,14 +110,14 @@
 //! - A subkey may sign if the policy accepts it, its primary key has not
 //!   revoked it, and the newest subkey bindings over it, made no earlier
 //!   than either key and no later than the given time, each rest on a hash
-//!   the policy accepts, grant signing, and embed the subkey's own
-//!   back-signature (RFC 9580 §5.2.1.8). The back-signature must verify,
-//!   rest on a hash the policy accepts, and be dated as the bindings are: no
-//!   earlier than either key and no later than the given time. Its
-//!   signatures are accepted from the creation of the later of the two keys
-//!   until the earliest of the primary key's lapse, the bindings' key
-//!   expirations, and the bindings' and the back-signatures' own
-//!   expirations. A binding that has expired closes the window, and no
+//!   on which a binding may grant, as set out below, grant signing, and
+//!   embed the subkey's own back-signature (RFC 9580 §5.2.1.8). The
+//!   back-signature must verify, rest on such a hash too, and be dated as
+//!   the bindings are: no earlier than either key and no later than the
+//!   given time. Its signatures are accepted from the creation of the later
+//!   of the two keys until the earliest of the primary key's lapse, the
+//!   bindings' key expirations, and the bindings' and the back-signatures'
+//!   own expirations. A binding that has expired closes the window, and no
 //!   older binding governs in its place. A back-signature that states an
 //!   expiration must be in the binding's hashed area, which the binding
 //!   covers; see [the back-signature's
@@ -188,21 +188,22 @@
 //! states: where another user ID grants signing, or states no expiration, a
 //! restriction stated over such a part alone does not hold.
 //!
-//! A self-signature over the primary key made before 1 February 2023 over
-//! SHA-1, and a certification revocation made before then over it, are the
-//! exception: each grants, or withdraws, though the policy refuses SHA-1
+//! A self-signature over the primary key or a subkey binding made before 1
+//! February 2023 over SHA-1, a back-signature made before then over it, and
+//! a certification revocation made before then over it, are the exception:
+//! each grants, consents, or withdraws, though the policy refuses SHA-1
 //! elsewhere, where its key's signatures verify over it, as an RSA key's do
 //! and an Ed25519 key's do not. GnuPG accepts them too, and many keys in
 //! use, archive signing keys among them, were self-signed over SHA-1 alone
-//! before then. RFC 9580 §9.5 forbids validating a recent signature that
-//! depends on SHA-1, and discourages validating an old one. The date is the
-//! one from which Sequoia's standard policy refuses SHA-1 in a
-//! self-signature. A policy may hold older self-signatures and certification
-//! revocations to its hashes too, as §9.5 recommends
+//! before then, as many subkeys were bound. RFC 9580 §9.5 forbids validating
+//! a recent signature that depends on SHA-1, and discourages validating an
+//! old one. The date is the one from which Sequoia's standard policy refuses
+//! SHA-1 in a self-signature, a binding, or a back-signature. A policy may
+//! hold these older statements to its hashes too, as §9.5 recommends
 //! ([`Policy::with_old_self_signature_hashes`]): a certificate self-signed
-//! over SHA-1 alone then grants nothing, unless the policy accepts SHA-1.
-//! Any other hash a policy refuses, it refuses whenever the signature was
-//! made.
+//! over SHA-1 alone then grants nothing, and a subkey bound over it alone
+//! signs nothing, unless the policy accepts SHA-1. Any other hash a policy
+//! refuses, it refuses whenever the signature was made.
 //!
 //! The risk the exception leaves is a chosen-prefix collision, by which a
 //! key holder who certified another party's key over SHA-1 also certified,
@@ -213,6 +214,13 @@
 //! primary user ID to any user ID marked primary or certified over a hash
 //! the policy accepts. A certificate stripped of its other user IDs is,
 //! however, bound by it alone, with no expiration.
+//!
+//! A binding or a back-signature cannot be forged so. Each is over the
+//! primary key and a subkey, both its maker's, so no other party chooses
+//! what it is over, and its type is hashed after what it is over, so the
+//! signature a collision would reuse must itself be a binding or
+//! back-signature its maker made. Forging one is then finding a second
+//! preimage, which SHA-1 still resists.
 //!
 //! # The time a grant holds from
 //!
@@ -301,8 +309,9 @@ use statements::{Placed, Statement, Statements};
 ///   and SHA3-512. SHA-1, MD5, and RIPEMD-160 are refused: collisions
 ///   against all three are within reach, and a signature binds its signer
 ///   only to its digest.
-/// - A self-signature over a primary key made over SHA-1 before 1 February
-///   2023, or a certification revocation made over it before then
+/// - A self-signature over a primary key, a subkey binding, a
+///   back-signature, or a certification revocation, made over SHA-1 before
+///   1 February 2023
 ///   ([`accepts_old_self_signature_hashes`](Policy::accepts_old_self_signature_hashes)).
 /// - Every key irongall verifies with ([`Policy::accepts_key`]): RSA keys of
 ///   2048 bits or more, the narrowest RFC 9580 §12.4 permits verifying with,
@@ -370,7 +379,8 @@ impl Policy {
     /// for an Ed25519 signature, which needs a longer hash.
     ///
     /// Refusing SHA-1, as [`Policy::new`] does, leaves it accepted in the
-    /// self-signatures made before 1 February 2023:
+    /// self-signatures, bindings, and back-signatures made before 1 February
+    /// 2023:
     /// [`with_old_self_signature_hashes`](Self::with_old_self_signature_hashes)
     /// refuses it there too.
     #[must_use]
@@ -482,16 +492,17 @@ impl Policy {
         self
     }
 
-    /// Whether a self-signature over the primary key made before 1 February
-    /// 2023, or a certification revocation made before then, grants or
-    /// withdraws over SHA-1, as well as over the hashes the policy accepts. A
-    /// self-signature made since must rest on a hash the policy accepts
+    /// Whether a certificate's own statements made before 1 February 2023
+    /// count over SHA-1, as well as over the hashes the policy accepts: a
+    /// self-signature over the primary key or a subkey binding, which grants,
+    /// a back-signature, which consents, and a certification revocation,
+    /// which withdraws. One made since must rest on a hash the policy accepts
     /// either way.
     ///
     /// Many keys in use, archive signing keys among them, were self-signed
-    /// over SHA-1 alone before then, and GnuPG accepts them. RFC 9580 §9.5
-    /// recommends not validating such a signature (see the [module
-    /// documentation](self)).
+    /// over SHA-1 alone before then, as many subkeys were bound, and GnuPG
+    /// accepts them. RFC 9580 §9.5 recommends not validating such a signature
+    /// (see the [module documentation](self)).
     pub fn accepts_old_self_signature_hashes(&self) -> bool {
         self.old_self_signature_hashes
     }
@@ -501,8 +512,10 @@ impl Policy {
     /// [`accepts_old_self_signature_hashes`](Self::accepts_old_self_signature_hashes).
     ///
     /// Refused, a certificate whose governing self-signature rests on SHA-1
-    /// is refused as [`Reason::WeakSelfSignature`], unless the policy
-    /// accepts SHA-1.
+    /// is refused as [`Reason::WeakSelfSignature`], a subkey whose governing
+    /// binding does as [`Reason::WeakBinding`], and one whose binding embeds
+    /// no back-signature but over SHA-1 as [`Reason::MissingBackSignature`],
+    /// unless the policy accepts SHA-1.
     #[must_use]
     pub fn with_old_self_signature_hashes(mut self, accepted: bool) -> Policy {
         self.old_self_signature_hashes = accepted;
@@ -543,10 +556,11 @@ impl Policy {
         self.accepts_hash(signature.hash_algorithm()) && !signature.hash_too_short()
     }
 
-    /// Whether a self-signature over the primary key may grant what it
-    /// states, or a certification revocation withdraw one, as far as its
-    /// hash goes: if the policy accepts its hash, or, unless the policy holds
-    /// old self-signatures to its hashes, if it rests on SHA-1 and was made
+    /// Whether a self-signature over the primary key or a subkey binding may
+    /// grant what it states, a back-signature give its consent, or a
+    /// certification revocation withdraw a self-signature, as far as its hash
+    /// goes: if the policy accepts its hash, or, unless the policy holds old
+    /// self-signatures to its hashes, if it rests on SHA-1 and was made
     /// before [`SELF_SIGNATURE_HASHES_FROM`]; and either way only if its hash
     /// is no shorter than its public-key algorithm allows.
     fn accepts_self_signature_hash(&self, signature: &Signature) -> bool {
@@ -606,9 +620,10 @@ impl fmt::Debug for Hashes {
 }
 
 /// 1 February 2023, in seconds since the Unix epoch: a self-signature over
-/// the primary key made from then on must rest on a hash the policy accepts,
-/// and one made earlier may rest on SHA-1 as well, unless the policy holds it
-/// to its hashes too (see the [module documentation](self)).
+/// the primary key, a subkey binding, a back-signature, or a certification
+/// revocation made from then on must rest on a hash the policy accepts, and
+/// one made earlier may rest on SHA-1 as well, unless the policy holds it to
+/// its hashes too (see the [module documentation](self)).
 const SELF_SIGNATURE_HASHES_FROM: u32 = 1_675_209_600;
 
 /// When a key's signatures are accepted: those dated from its creation until
@@ -748,8 +763,11 @@ pub enum Reason {
     /// expiration, which the binding does not cover (see the [module
     /// documentation](self)).
     UnhonoredBinding,
-    /// The subkey's governing binding rests on a hash the policy does not
-    /// accept, or on one shorter than its public-key algorithm allows.
+    /// The subkey's governing binding rests on a hash on which a binding may
+    /// not grant: one shorter than its public-key algorithm allows, or one
+    /// the policy does not accept, unless it is SHA-1, the binding was made
+    /// before 1 February 2023, and the policy does not hold older ones to its
+    /// hashes too (see the [module documentation](self)).
     WeakBinding,
     /// The subkey's governing binding does not grant it the right to sign.
     SubkeyMayNotSign,
@@ -1565,7 +1583,7 @@ fn subkey_standing<'a>(
     }
     if !bindings
         .iter()
-        .all(|(binding, _)| policy.accepts_hash_of(binding))
+        .all(|(binding, _)| policy.accepts_self_signature_hash(binding))
     {
         return Err(Reason::WeakBinding);
     }
@@ -1590,19 +1608,20 @@ fn subkey_standing<'a>(
 ///
 /// A back-signature counts if it is a primary key binding (0x19) that verifies
 /// as `subkey`'s over the two keys, does not say it is not exportable, rests
-/// on a hash the policy accepts, and is dated within `made`: no earlier than
-/// the creation of the later of the two keys, since a signature claiming to
-/// predate the keys it speaks about cannot have been made when it says, and no
-/// later than the time judged at and the clock skew, since consent dated later
-/// is not yet given. The back-signature is the subkey holder's consent to the
-/// binding, without which any certificate could adopt a signing key it does
-/// not hold and present that key's signatures as its own (RFC 9580 §5.2.1.8).
-/// Its expiration bounds the consent, and where several count, the earliest
-/// expiration governs, so one added beside another extends nothing. An
-/// expiration holds only where the binding covers the back-signature, in its
-/// hashed area, so a binding whose back-signature in the unhashed area states
-/// one is refused rather than bounded by it (see [the back-signature's
-/// expiration](self#a-back-signatures-expiration)).
+/// on a hash on which it may consent
+/// ([`Policy::accepts_self_signature_hash`]), and is dated within `made`: no
+/// earlier than the creation of the later of the two keys, since a signature
+/// claiming to predate the keys it speaks about cannot have been made when it
+/// says, and no later than the time judged at and the clock skew, since
+/// consent dated later is not yet given. The back-signature is the subkey
+/// holder's consent to the binding, without which any certificate could adopt
+/// a signing key it does not hold and present that key's signatures as its own
+/// (RFC 9580 §5.2.1.8). Its expiration bounds the consent, and where several
+/// count, the earliest expiration governs, so one added beside another extends
+/// nothing. An expiration holds only where the binding covers the
+/// back-signature, in its hashed area, so a binding whose back-signature in
+/// the unhashed area states one is refused rather than bounded by it (see [the
+/// back-signature's expiration](self#a-back-signatures-expiration)).
 fn back_signature_lapse<'a>(
     binding: &Signature,
     checks: &mut PrimaryChecks<'a>,
@@ -1616,7 +1635,7 @@ fn back_signature_lapse<'a>(
         back.signature_type() == SignatureType::PRIMARY_KEY_BINDING
             && made.contains(&u64::from(back.creation_time()))
             && back.is_exportable()
-            && policy.accepts_hash_of(back)
+            && policy.accepts_self_signature_hash(back)
             && checks.consented(back, subkey).is_ok()
     };
     let (covered, uncovered) = binding.embedded_by_area();

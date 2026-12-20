@@ -20,7 +20,9 @@ with a signature each of its keys made before then, the primary key's over
 SHA2-224; a certificate made to expire a day after it was made, with a
 signature its key made within that day; and a certificate whose statements
 name the policy they were made under, marked critical, with a signature its
-subkey made that does too.
+subkey made that does too. Then a certificate whose two signing subkeys were
+bound over SHA-1, back-signatures included, one in 2022 and one in 2026, with
+a signature each subkey made.
 
 The `.pgp` files are `gpg --export` output, the `.sig` files
 `gpg --detach-sign` output, and the `.asc` files GnuPG's armored signed
@@ -55,6 +57,7 @@ irongall's reading to:
 | `short-hash` | EdDSALegacy, Ed25519Legacy, signing and certifying | EdDSALegacy, Ed25519Legacy, signing | 4 |
 | `expired` | EdDSALegacy, Ed25519Legacy, signing and certifying, for one day | None | 4 |
 | `policy-uri` | EdDSALegacy, Ed25519Legacy, signing and certifying | EdDSALegacy, Ed25519Legacy, signing | 4 |
+| `sha1-bindings` | RSA 2048, certifying only | RSA 2048, signing, bound over SHA-1 in 2022; RSA 2048, signing, bound over SHA-1 in 2026 | 4 |
 
 | File | Signature |
 | --- | --- |
@@ -70,6 +73,8 @@ irongall's reading to:
 | `sha224.sig` | Binary, over `document.txt`, by `short-hash`'s primary key, over SHA2-224 |
 | `revoked-subkey.sig` | Binary, over `document.txt`, by `short-hash`'s subkey, the day before the subkey was revoked |
 | `before-expiry.sig` | Binary, over `document.txt`, by `expired`, within the day it was made to last |
+| `old-binding.sig` | Binary, over `document.txt`, by the subkey of `sha1-bindings` bound in 2022 |
+| `recent-binding.sig` | Binary, over `document.txt`, by the subkey of `sha1-bindings` bound in 2026 |
 
 GnuPG 2.4 generates Ed448 keys as version 5 keys, which LibrePGP defines and
 RFC 9580 does not, and signs with them in version 5 signatures.
@@ -79,8 +84,9 @@ discarded with the secret keys, with GnuPG 2.4.4 and libgcrypt 1.10.3: the
 first six rows on 2026-10-27, `ed25519-signing`, its signatures, and
 `lifecycle` on 2026-10-29, `extended`, `late.sig`, `textmode`, and its
 signature on 2026-10-30, `revoked-sha1`, `short-hash`, `expired`, and their
-signatures on 2026-10-31, and `policy-uri` and its signature on 2026-12-01. For
-each of the first six rows (here, `rsa`):
+signatures on 2026-10-31, `policy-uri` and its signature on 2026-12-01, and
+`sha1-bindings` and its signatures on 2026-12-20. For each of the first six
+rows (here, `rsa`):
 
 ```sh
 opts='--batch --pinentry-mode loopback --passphrase= --faked-system-time 20260101T000000!'
@@ -216,9 +222,27 @@ gpg --export "$fingerprint" > policy-uri.pgp
 gpg --with-colons --fixed-list-mode --show-keys policy-uri.pgp > policy-uri.colons
 ```
 
+For `sha1-bindings` and its signatures, in a home of their own, with `opts
+DATE` frozen at midnight UTC on that date. `old` and `recent` are the
+fingerprints of the subkeys bound in 2022 and in 2026. GnuPG makes a
+back-signature over SHA-1 only with `--allow-weak-key-signatures`, and
+verifies one without it:
+
+```sh
+weak='--cert-digest-algo SHA1 --allow-weak-key-signatures'
+gpg $(opts 20220601) --quick-gen-key 'irongall test, sha1-bindings <sha1-bindings@example.invalid>' rsa2048 cert never
+gpg $(opts 20220601) $weak --quick-add-key "$fingerprint" rsa2048 sign never
+gpg $(opts 20260214) $weak --quick-add-key "$fingerprint" rsa2048 sign never
+gpg $(opts 20260214) --detach-sign -u "$old!" -o old-binding.sig document.txt
+gpg $(opts 20260214) --detach-sign -u "$recent!" -o recent-binding.sig document.txt
+gpg --export "$fingerprint" > sha1-bindings.pgp
+gpg --with-colons --fixed-list-mode --show-keys sha1-bindings.pgp > sha1-bindings.colons
+```
+
 The `.packets` listings were made with `gpg --list-packets FILE > NAME.packets`
-for every `.pgp` and `.sig` file, and for `detached.asc`: on 2026-12-01 for
-`policy-uri.pgp` and `critical-policy.sig`, on 2026-10-31 for
+for every `.pgp` and `.sig` file, and for `detached.asc`: on 2026-12-20 for
+`sha1-bindings.pgp`, `old-binding.sig`, and `recent-binding.sig`, on
+2026-12-01 for `policy-uri.pgp` and `critical-policy.sig`, on 2026-10-31 for
 `revoked-sha1.pgp`, `short-hash.pgp`, `expired.pgp`, `sha224.sig`,
 `revoked-subkey.sig`, and `before-expiry.sig`, on 2026-10-30 for `extended.pgp`,
 `late.sig`, `textmode.pgp`, and `text-crs.sig`, and on 2026-10-29 for the rest.
@@ -242,6 +266,9 @@ gpg --batch --status-fd 1 --verify before-expiry.sig document.txt \
     | grep -E "$verdicts|EXPKEYSIG|KEYEXPIRED" > before-expiry.verify
 gpg --batch --status-fd 1 --verify critical-policy.sig document.txt \
     | grep -E "$verdicts" > critical-policy.verify
+gpg --batch --status-fd 1 --verify old-binding.sig document.txt | grep -E "$verdicts" > old-binding.verify
+gpg --batch --status-fd 1 --verify recent-binding.sig document.txt \
+    | grep -E "$verdicts" > recent-binding.verify
 gpg --batch --with-colons --fixed-list-mode --show-keys textmode.pgp > textmode.colons
 ```
 
@@ -253,5 +280,7 @@ The frozen clock makes every creation time in the first seven rows 2026-01-01
 `textmode` and its signature 2026-03-01 00:00:00 UTC, in `revoked-sha1`,
 `short-hash`, `expired`, and their signatures midnight UTC on 10, 11, or 12
 February 2026, in `policy-uri` and its signature midnight UTC on 13 February
-2026, and in `late.sig` 2028-01-01 00:00:00 UTC. The keys are fresh and random,
+2026, in `sha1-bindings` midnight UTC on 1 June 2022 for its primary key and
+first subkey and on 14 February 2026 for its second subkey and both
+signatures, and in `late.sig` 2028-01-01 00:00:00 UTC. The keys are fresh and random,
 so a regeneration produces different files.

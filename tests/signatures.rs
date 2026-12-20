@@ -151,6 +151,7 @@ fn signatures_read_as_gnupg_reads_them() {
         "short-hash.pgp",
         "expired.pgp",
         "policy-uri.pgp",
+        "sha1-bindings.pgp",
         "binary.sig",
         "text.sig",
         "critical-notation.sig",
@@ -160,6 +161,8 @@ fn signatures_read_as_gnupg_reads_them() {
         "sha224.sig",
         "revoked-subkey.sig",
         "before-expiry.sig",
+        "old-binding.sig",
+        "recent-binding.sig",
         "detached.asc",
     ] {
         let mut data = fs::read(directory.join(file)).unwrap();
@@ -262,7 +265,7 @@ fn signatures_read_as_gnupg_reads_them() {
     }
     assert_eq!(
         (read, refused, unsupported),
-        (44, 1, 2),
+        (49, 1, 2),
         "signatures read, refused, and unsupported"
     );
 }

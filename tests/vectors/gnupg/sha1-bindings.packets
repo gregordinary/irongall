@@ -1,0 +1,55 @@
+# off=0 ctb=99 tag=6 hlen=3 plen=269
+:public key packet:
+	version 4, algo 1, created 1654041600, expires 0
+	pkey[0]: [2048 bits]
+	pkey[1]: [17 bits]
+	keyid: 7EF50A77C06ADCC6
+# off=272 ctb=b4 tag=13 hlen=2 plen=60
+:user ID packet: "irongall test, sha1-bindings <sha1-bindings@example.invalid>"
+# off=334 ctb=89 tag=2 hlen=3 plen=337
+:signature packet: algo 1, keyid 7EF50A77C06ADCC6
+	version 4, created 1654041600, md5len 0, sigclass 0x13
+	digest algo 10, begin of digest 45 04
+	hashed subpkt 33 len 21 (issuer fpr v4 2488EC00B48EFC01A46215A67EF50A77C06ADCC6)
+	hashed subpkt 2 len 4 (sig created 2022-06-01)
+	hashed subpkt 27 len 1 (key flags: 01)
+	hashed subpkt 11 len 4 (pref-sym-algos: 9 8 7 2)
+	hashed subpkt 34 len 1 (pref-aead-algos: 2)
+	hashed subpkt 21 len 5 (pref-hash-algos: 10 9 8 11 2)
+	hashed subpkt 22 len 3 (pref-zip-algos: 2 3 1)
+	hashed subpkt 30 len 1 (features: 07)
+	hashed subpkt 23 len 1 (keyserver preferences: 80)
+	subpkt 16 len 8 (issuer key ID 7EF50A77C06ADCC6)
+	data: [2046 bits]
+# off=674 ctb=b9 tag=14 hlen=3 plen=269
+:public sub key packet:
+	version 4, algo 1, created 1654041600, expires 0
+	pkey[0]: [2048 bits]
+	pkey[1]: [17 bits]
+	keyid: 969BC20E5150029A
+# off=946 ctb=89 tag=2 hlen=3 plen=620
+:signature packet: algo 1, keyid 7EF50A77C06ADCC6
+	version 4, created 1654041600, md5len 0, sigclass 0x18
+	digest algo 2, begin of digest db 83
+	hashed subpkt 33 len 21 (issuer fpr v4 2488EC00B48EFC01A46215A67EF50A77C06ADCC6)
+	hashed subpkt 2 len 4 (sig created 2022-06-01)
+	hashed subpkt 27 len 1 (key flags: 02)
+	subpkt 16 len 8 (issuer key ID 7EF50A77C06ADCC6)
+	subpkt 32 len 307 (signature: v4, class 0x19, algo 1, digest algo 2)
+	data: [2046 bits]
+# off=1569 ctb=b9 tag=14 hlen=3 plen=269
+:public sub key packet:
+	version 4, algo 1, created 1771027200, expires 0
+	pkey[0]: [2048 bits]
+	pkey[1]: [17 bits]
+	keyid: 09DD5B933E48FDA2
+# off=1841 ctb=89 tag=2 hlen=3 plen=620
+:signature packet: algo 1, keyid 7EF50A77C06ADCC6
+	version 4, created 1771027200, md5len 0, sigclass 0x18
+	digest algo 2, begin of digest 0c cc
+	hashed subpkt 33 len 21 (issuer fpr v4 2488EC00B48EFC01A46215A67EF50A77C06ADCC6)
+	hashed subpkt 2 len 4 (sig created 2026-02-14)
+	hashed subpkt 27 len 1 (key flags: 02)
+	subpkt 16 len 8 (issuer key ID 7EF50A77C06ADCC6)
+	subpkt 32 len 307 (signature: v4, class 0x19, algo 1, digest algo 2)
+	data: [2047 bits]

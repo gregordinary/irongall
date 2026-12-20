@@ -800,6 +800,29 @@ fn gnupg_certificates() {
             Some(u64::from(february_tenth) + 86_400)
         ))]
     );
+    // Its signing subkeys bound over SHA-1, back-signatures included, one in
+    // 2022 and one in 2026. GnuPG lists both as signing; the one bound since
+    // 1 February 2023 is refused for its binding's hash.
+    let june_2022 = 1_654_041_600;
+    assert_eq!(
+        standings("sha1-bindings"),
+        [
+            Err(Reason::PrimaryMayNotSign),
+            Ok((june_2022, None)),
+            Err(Reason::WeakBinding)
+        ]
+    );
+    let colons = vector("gnupg/sha1-bindings.colons");
+    let subkeys: Vec<_> = colons
+        .lines()
+        .filter(|line| line.starts_with("sub:"))
+        .collect();
+    assert_eq!(subkeys.len(), 2);
+    assert!(
+        subkeys
+            .iter()
+            .all(|line| line.split(':').nth(11) == Some("s"))
+    );
 
     // Each certificate irongall judges lapses when GnuPG lists its primary
     // key as expiring, whether or not the primary key may sign.
@@ -822,6 +845,7 @@ fn gnupg_certificates() {
         "short-hash",
         "expired",
         "policy-uri",
+        "sha1-bindings",
     ];
     for name in judged {
         assert_eq!(lapse(name), Ok(listed(name)), "{name}");
@@ -854,6 +878,7 @@ fn gnupg_documents() {
             "short-hash",
             "expired",
             "policy-uri",
+            "sha1-bindings",
         ]
         .map(gnupg),
     );
@@ -1000,6 +1025,37 @@ fn gnupg_documents() {
         .verify(&policy, within, before_expiry.signatures(), &document)
         .unwrap();
     assert_eq!(verified.key(), expired.primary());
+
+    // Made by the subkeys of `sha1-bindings`, each bound over SHA-1, both of
+    // which GnuPG verifies. The one bound in 2022 is accepted, unless the
+    // policy holds old self-signatures to its hashes, and the one bound in
+    // 2026 is refused for its binding's hash.
+    let bindings = gnupg("sha1-bindings");
+    let [old, recent] = bindings.subkeys() else {
+        panic!("two subkeys");
+    };
+    let strict = Policy::new().with_old_self_signature_hashes(false);
+    for (file, subkey, judged) in [
+        ("old-binding", old, Ok(())),
+        ("recent-binding", recent, Err(Reason::WeakBinding)),
+    ] {
+        let status = vector(&alloc::format!("gnupg/{file}.verify"));
+        let fingerprint = subkey.key().fingerprint();
+        assert!(status.contains(&alloc::format!("VALIDSIG {fingerprint}")));
+        let detached =
+            document::detached(&vector_bytes(&alloc::format!("gnupg/{file}.sig"))).unwrap();
+        let verify = |policy: &Policy| {
+            keyring
+                .verify(policy, MARCH_2026, detached.signatures(), &document)
+                .map(|verified| assert_eq!(verified.key(), subkey.key()))
+                .map_err(|refusal| {
+                    assert_eq!(refusal.key(), Some(fingerprint));
+                    refusal.reason()
+                })
+        };
+        assert_eq!(verify(&policy), judged, "{file}");
+        assert_eq!(verify(&strict), Err(Reason::WeakBinding), "{file}");
+    }
 }
 
 /// `name`'s certificate with each Signature packet of `signature_type`

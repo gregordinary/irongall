@@ -123,6 +123,7 @@ fn verdicts_agree_with_gnupg() {
         "short-hash",
         "expired",
         "policy-uri",
+        "sha1-bindings",
     ] {
         let data = fs::read(directory.join(format!("{name}.pgp"))).unwrap();
         let listing = fs::read_to_string(directory.join(format!("{name}.checks"))).unwrap();
@@ -167,7 +168,7 @@ fn verdicts_agree_with_gnupg() {
     }
     assert_eq!(
         (agreed, unsupported, short, refused),
-        (26, 6, 2, 1),
+        (29, 6, 2, 1),
         "verdicts agreed, signatures irongall does not verify, signatures over a hash too short \
          for their algorithm, certificates refused"
     );

@@ -186,19 +186,22 @@
 //!   which area holds an embedded signature. GnuPG and RNP place a
 //!   back-signature in the unhashed area and give it no expiration of its
 //!   own.
-//! - **Old SHA-1 self-signatures**, made over a primary key before 1 February
-//!   2023, grant what they state, though a policy refuses SHA-1 elsewhere. RFC
-//!   9580 §9.5 forbids validating a recent signature that depends on SHA-1,
-//!   and discourages validating an old one; GnuPG validates both. Many keys in
-//!   use, archive signing keys among them, were self-signed over SHA-1 alone
-//!   before that date. A governing self-signature made since must rest on a
-//!   hash the policy accepts, or it refuses its certificate, as a governing
-//!   subkey binding over such a hash refuses its subkey. A certification
-//!   revocation is held to the same date, since withdrawing a self-signature
-//!   can lift a restriction. The exception is SHA-1's alone: another hash a
-//!   policy refuses, it refuses whenever the signature was made. What the
-//!   exception risks, a chosen-prefix collision, the [`policy`] module sets
-//!   out. A policy may refuse the exception, as §9.5 recommends
+//! - **Old SHA-1 self-signatures**, made before 1 February 2023 over a
+//!   primary key or as a subkey's binding, grant what they state, and the
+//!   back-signatures made before then give their consent, though a policy
+//!   refuses SHA-1 elsewhere. RFC 9580 §9.5 forbids validating a recent
+//!   signature that depends on SHA-1, and discourages validating an old one;
+//!   GnuPG validates both. Many keys in use, archive signing keys among them,
+//!   were self-signed over SHA-1 alone before that date, as many subkeys were
+//!   bound. A governing self-signature or binding made since must rest on a
+//!   hash the policy accepts, or it refuses its certificate or its subkey,
+//!   and so must a back-signature made since, or it gives no consent. A
+//!   certification revocation is held to the same date, since withdrawing a
+//!   self-signature can lift a restriction. The exception is SHA-1's alone:
+//!   another hash a policy refuses, it refuses whenever the signature was
+//!   made. What the exception risks, a chosen-prefix collision, the
+//!   [`policy`] module sets out. A policy may refuse the exception, as §9.5
+//!   recommends
 //!   ([`Policy::with_old_self_signature_hashes`](policy::Policy::with_old_self_signature_hashes)).
 //! - **Ed25519 signatures over a short hash**, one under 256 bits, never
 //!   verify, as RFC 9580 §5.2.3.3 and §5.2.3.4 require; GnuPG makes and

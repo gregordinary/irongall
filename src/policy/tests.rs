@@ -27,6 +27,9 @@ const DAY: u32 = 86_400;
 const SIGNED: u32 = 1_790_000_000;
 /// The time the tests judge at: a day after [`SIGNED`].
 const NOW: u64 = 1_790_086_400;
+/// 2023-02-01, from when a certificate's statements may not rest on SHA-1,
+/// stated here apart from the policy's own constant.
+const FEBRUARY_2023: u32 = 1_675_209_600;
 
 /// Key flags: certifying (0x01) and signing (0x02).
 const CERTIFY: u8 = 0x01;
@@ -1103,19 +1106,21 @@ fn a_refused_signature_does_not_mask_an_accepted_one_from_the_same_key() {
 /// The newest binding is the primary key's latest word on a subkey, so a
 /// defect in it refuses the subkey rather than handing authority back to the
 /// binding it superseded: one carrying a critical subpacket irongall does
-/// not implement, and one over a hash the policy refuses.
+/// not implement, and one over a hash the policy refuses, here SHA-1 from 1
+/// February 2023.
 #[test]
 fn a_defective_newest_binding_refuses_rather_than_reviving_a_superseded_one() {
     let subkey = ed25519(2);
     for primary in [ed25519(1), Key::rsa(Version::V4, CREATED)] {
         let rsa = primary.public().algorithm() == crate::key::PublicKeyAlgorithm::RSA;
         let broad = binding(&primary, &subkey, CREATED, SIGN);
-        let later = |flags: u8| {
+        let newer = |flags: u8, created: u32| {
             primary
-                .sign(SignatureType::SUBKEY_BINDING, CREATED + DAY)
+                .sign(SignatureType::SUBKEY_BINDING, created)
                 .key_flags(flags)
-                .embed(&back_signature(&primary, &subkey, CREATED + DAY))
+                .embed(&back_signature(&primary, &subkey, created))
         };
+        let later = |flags: u8| newer(flags, CREATED + DAY);
         // Withdrawing the grant, and renewing it, each with a defect.
         let mut defects = vec![
             (later(0).critical_notation(), Reason::UnhonoredBinding),
@@ -1123,8 +1128,9 @@ fn a_defective_newest_binding_refuses_rather_than_reviving_a_superseded_one() {
         ];
         // Ed25519 verifies over no hash narrower than 256 bits.
         if rsa {
-            defects.push((later(0).hash(HashAlgorithm::SHA1), Reason::SubkeyMayNotSign));
-            defects.push((later(SIGN).hash(HashAlgorithm::SHA1), Reason::WeakBinding));
+            let weak = |flags: u8| newer(flags, FEBRUARY_2023).hash(HashAlgorithm::SHA1);
+            defects.push((weak(0), Reason::SubkeyMayNotSign));
+            defects.push((weak(SIGN), Reason::WeakBinding));
         }
         for (newest, reason) in defects {
             let certificate = forge::certificate(&[
@@ -1146,16 +1152,17 @@ fn a_defective_newest_binding_refuses_rather_than_reviving_a_superseded_one() {
 
 /// Two bindings made in the same second, one of which irongall does not
 /// honor, or rests on a hash the policy refuses, or does not grant signing:
-/// neither is newer, and the tie fails closed, whichever comes first.
+/// neither is newer, and the tie fails closed, whichever comes first. The
+/// second is 1 February 2023, from which SHA-1 is refused.
 #[test]
 fn a_tie_between_bindings_fails_closed() {
     let (primary, subkey) = (Key::rsa(Version::V4, CREATED), ed25519(2));
-    let sound = binding(&primary, &subkey, CREATED, SIGN);
+    let sound = binding(&primary, &subkey, FEBRUARY_2023, SIGN);
     let tied = |flags: u8| {
         primary
-            .sign(SignatureType::SUBKEY_BINDING, CREATED)
+            .sign(SignatureType::SUBKEY_BINDING, FEBRUARY_2023)
             .key_flags(flags)
-            .embed(&back_signature(&primary, &subkey, CREATED))
+            .embed(&back_signature(&primary, &subkey, FEBRUARY_2023))
     };
     for (defective, reason) in [
         (tied(SIGN).critical_notation(), Reason::UnhonoredBinding),
@@ -1254,17 +1261,18 @@ fn a_signing_subkey_without_a_back_signature_is_refused() {
         .over_subkey(&primary, &subkey);
     assert_eq!(standings(&unbacked(Some(retyped)), NOW)[1], refused);
 
-    // Over a hash the policy refuses: an RSA subkey's SHA-1 back-signature.
+    // Over a hash the policy refuses: an RSA subkey's SHA-1 back-signature,
+    // made from 1 February 2023.
     let certificate = forge::certificate(&[
         &primary.primary(),
         &forge::user_id(USER_ID),
         &certification(&primary, CREATED, Some(CERTIFY | SIGN), None),
         &rsa.subkey(),
         &primary
-            .sign(SignatureType::SUBKEY_BINDING, CREATED)
+            .sign(SignatureType::SUBKEY_BINDING, FEBRUARY_2023)
             .key_flags(SIGN)
             .embed(
-                &rsa.sign(SignatureType::PRIMARY_KEY_BINDING, CREATED)
+                &rsa.sign(SignatureType::PRIMARY_KEY_BINDING, FEBRUARY_2023)
                     .hash(HashAlgorithm::SHA1)
                     .over_subkey(&primary, &rsa),
             )
@@ -1627,8 +1635,6 @@ fn an_older_self_signature_governs_once_a_newer_one_has_expired() {
 /// certificate while it is the newest, and once every newer one has expired.
 #[test]
 fn a_self_signature_that_refuses_does_not_expire() {
-    /// 2023-02-01, from when a self-signature may not grant over SHA-1.
-    const FEBRUARY_2023: u32 = 1_675_209_600;
     let primary = Key::rsa(Version::V4, CREATED);
     let second = "archive <second@example.invalid>";
     let made = FEBRUARY_2023 + DAY;
@@ -5137,8 +5143,6 @@ fn a_self_signature_over_a_weak_hash_grants_but_is_not_preferred() {
 /// hash judges, and a revocation over such a hash revokes whenever made.
 #[test]
 fn a_recent_self_signature_over_a_weak_hash_refuses_its_certificate() {
-    /// 2023-02-01, stated here apart from the policy's own constant.
-    const FEBRUARY_2023: u32 = 1_675_209_600;
     // RSA, since Ed25519 verifies over no hash narrower than 256 bits.
     let primary = Key::rsa(Version::V4, CREATED);
     let document = signed(&primary, SIGNED);
@@ -5308,6 +5312,146 @@ fn a_recent_self_signature_over_a_weak_hash_refuses_its_certificate() {
             }
         }
     }
+}
+
+/// Before 1 February 2023, a subkey binding and the back-signature it embeds
+/// may rest on SHA-1, as a self-signature over the primary key may: an RSA
+/// subkey bound so signs. From then on each must rest on a hash the policy
+/// accepts, or the binding refuses its subkey and the back-signature gives
+/// no consent. A policy that holds old self-signatures to its hashes holds
+/// these to them too, and the exception is SHA-1's alone.
+#[test]
+fn an_old_sha1_binding_grants_its_subkey() {
+    // RSA, since Ed25519 verifies over no hash narrower than 256 bits.
+    let primary = Key::rsa(Version::V4, CREATED);
+    let subkey = Key::rsa(Version::V4, CREATED + 1);
+    let document = signed(&subkey, SIGNED);
+    let (sha1, sha256, sha512) = (
+        HashAlgorithm::SHA1,
+        HashAlgorithm::SHA256,
+        HashAlgorithm::SHA512,
+    );
+    let (old, recent) = (FEBRUARY_2023 - 1, FEBRUARY_2023);
+    let back = |hash: HashAlgorithm, created: u32| {
+        subkey
+            .sign(SignatureType::PRIMARY_KEY_BINDING, created)
+            .hash(hash)
+            .over_subkey(&primary, &subkey)
+    };
+    let bound = |hash: HashAlgorithm, created: u32, back: &[u8]| {
+        forge::certificate(&[
+            &primary.primary(),
+            &forge::user_id(USER_ID),
+            &certification(&primary, CREATED, Some(CERTIFY), None),
+            &subkey.subkey(),
+            &primary
+                .sign(SignatureType::SUBKEY_BINDING, created)
+                .hash(hash)
+                .key_flags(SIGN)
+                .embed(back)
+                .over_subkey(&primary, &subkey),
+        ])
+    };
+    let standing = |certificate: &Certificate, policy: &Policy| {
+        Authority::new(certificate, policy, NOW)
+            .signers()
+            .nth(1)
+            .unwrap()
+            .1
+            .map(|window| window.created())
+    };
+    let default = Policy::new();
+    let strict = Policy::new().with_old_self_signature_hashes(false);
+    let accepting = strict.clone().with_hash(sha1, true);
+    let granted = Ok(CREATED + 1);
+
+    // Both made over SHA-1 the second before the date: the subkey signs,
+    // unless the policy holds old self-signatures to its hashes, and then
+    // only if it accepts SHA-1.
+    let certificate = bound(sha1, old, &back(sha1, old));
+    assert_eq!(
+        verdict(&certificate, &[&document]),
+        Ok(subkey.public().fingerprint())
+    );
+    assert_eq!(standing(&certificate, &strict), Err(Reason::WeakBinding));
+    assert_eq!(standing(&certificate, &accepting), granted);
+
+    // A binding made at the date refuses its subkey.
+    let certificate = bound(sha1, recent, &back(sha1, old));
+    assert_eq!(standing(&certificate, &default), Err(Reason::WeakBinding));
+    assert_eq!(standing(&certificate, &accepting), granted);
+
+    // A binding made since over another hash may embed a back-signature made
+    // over SHA-1 before the date, but not one made at it.
+    let certificate = bound(sha256, recent, &back(sha1, old));
+    assert_eq!(standing(&certificate, &default), granted);
+    assert_eq!(
+        standing(&certificate, &strict),
+        Err(Reason::MissingBackSignature)
+    );
+    let certificate = bound(sha256, recent, &back(sha1, recent));
+    assert_eq!(
+        standing(&certificate, &default),
+        Err(Reason::MissingBackSignature)
+    );
+    assert_eq!(standing(&certificate, &accepting), granted);
+
+    // Another hash the policy refuses, it refuses however old the binding or
+    // the back-signature: here SHA2-512, though the certification rests on
+    // SHA2-256.
+    let refusing = Policy::new().with_hash(sha512, false);
+    let certificate = bound(sha512, old, &back(sha256, old));
+    assert_eq!(standing(&certificate, &refusing), Err(Reason::WeakBinding));
+    let certificate = bound(sha256, old, &back(sha512, old));
+    assert_eq!(
+        standing(&certificate, &refusing),
+        Err(Reason::MissingBackSignature)
+    );
+
+    // An Ed25519 key's signature over SHA-1 never verifies, however old: a
+    // binding by an Ed25519 primary key refuses its subkey, and an Ed25519
+    // subkey's back-signature gives no consent.
+    let ed25519_primary = ed25519(1);
+    let certificate = forge::certificate(&[
+        &ed25519_primary.primary(),
+        &forge::user_id(USER_ID),
+        &certification(&ed25519_primary, CREATED, Some(CERTIFY), None),
+        &subkey.subkey(),
+        &ed25519_primary
+            .sign(SignatureType::SUBKEY_BINDING, old)
+            .hash(sha1)
+            .key_flags(SIGN)
+            .embed(
+                &subkey
+                    .sign(SignatureType::PRIMARY_KEY_BINDING, old)
+                    .hash(sha1)
+                    .over_subkey(&ed25519_primary, &subkey),
+            )
+            .over_subkey(&ed25519_primary, &subkey),
+    ]);
+    assert_eq!(standing(&certificate, &default), Err(Reason::WeakBinding));
+    let ed25519_subkey = ed25519(2);
+    let certificate = forge::certificate(&[
+        &primary.primary(),
+        &forge::user_id(USER_ID),
+        &certification(&primary, CREATED, Some(CERTIFY), None),
+        &ed25519_subkey.subkey(),
+        &primary
+            .sign(SignatureType::SUBKEY_BINDING, old)
+            .hash(sha1)
+            .key_flags(SIGN)
+            .embed(
+                &ed25519_subkey
+                    .sign(SignatureType::PRIMARY_KEY_BINDING, old)
+                    .hash(sha1)
+                    .over_subkey(&primary, &ed25519_subkey),
+            )
+            .over_subkey(&primary, &ed25519_subkey),
+    ]);
+    assert_eq!(
+        standing(&certificate, &default),
+        Err(Reason::MissingBackSignature)
+    );
 }
 
 /// A signature dated before either key it speaks about cannot have been made
